@@ -2,6 +2,7 @@ const express = require('express');
 const { Pool } = require('pg');
 const path = require('path');
 const crypto = require('crypto');
+const finanzas = require('./finanzas');
 
 const TZ = process.env.TZ_NEGOCIO || 'America/Bogota';
 const pool = new Pool({ connectionString: process.env.DATABASE_URL, ssl: { rejectUnauthorized: false } });
@@ -37,6 +38,7 @@ async function init() {
     CREATE UNIQUE INDEX IF NOT EXISTS usuarios_usuario_uq ON usuarios (lower(usuario));
     INSERT INTO ajustes (id) VALUES (1) ON CONFLICT DO NOTHING;
   `);
+  await pool.query(finanzas.esquema);
   if (!(await q('SELECT 1 FROM usuarios LIMIT 1')).length) {
     const pw = process.env.ADMIN_PASSWORD || process.env.APP_PASSWORD;
     if (!pw || pw.length < 6) throw new Error('Define ADMIN_PASSWORD (mínimo 6 caracteres) para crear el primer usuario');
@@ -93,7 +95,7 @@ const soloDueno = (req, res, next) =>
   req.user.rol === 'dueno' ? next() : res.status(403).json({ error: 'Solo el dueño puede hacer esto' });
 
 app.get('/healthz', (req, res) => res.send('ok'));
-app.use(express.static(path.join(__dirname, 'public'))); // solo login.html
+app.use(express.static(path.join(__dirname, 'public'))); // archivos públicos (login y scripts)
 
 const intentos = new Map();
 app.post('/api/login', h(async (req, res) => {
@@ -258,6 +260,8 @@ app.delete('/api/ventas', soloDueno, h(async (req, res) => {
   await q('DELETE FROM ventas');
   res.json({ ok: true });
 }));
+
+app.use('/api/finanzas', soloDueno, finanzas.rutas({ q, h, err, TZ }));
 
 const port = process.env.PORT || 3000;
 init().then(() => app.listen(port, () => console.log('Billar escuchando en puerto ' + port)))

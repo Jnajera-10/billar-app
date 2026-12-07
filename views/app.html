@@ -47,6 +47,14 @@ th{color:var(--muted);font-weight:500;font-size:13px}
 .tot{display:flex;justify-content:space-between;padding:4px 0}
 .tot.g{font-size:20px;font-weight:700;border-top:1px solid var(--line);margin-top:6px;padding-top:10px}
 #toast{position:fixed;left:50%;bottom:calc(20px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);background:var(--danger);color:#fff;padding:10px 16px;border-radius:10px;display:none;z-index:30}
+.pos{color:var(--accent)}.neg{color:var(--danger)}
+label{display:block;font-size:13px;color:var(--muted)}
+.campos{margin-top:8px;align-items:flex-end}.campos>*{min-width:140px}
+.in{background:var(--accent)}.ga{background:var(--busy)}
+.leyenda{display:flex;gap:14px;margin:6px 0;font-size:13px}.leyenda i{display:inline-block;width:10px;height:10px;margin-right:5px}
+.barras{display:flex;gap:8px;margin-bottom:10px;text-align:center}.barras>div{flex:1}
+.par{display:flex;align-items:flex-end;justify-content:center;gap:3px;height:140px;border-bottom:1px solid var(--line)}.par i{width:40%;max-width:28px;border-radius:3px 3px 0 0}
+.pista i{display:block;height:8px;border-radius:4px}
 </style>
 </head>
 <body>
@@ -55,6 +63,7 @@ th{color:var(--muted);font-weight:500;font-size:13px}
 <main id="main"><p class="muted">Cargando…</p></main>
 <div id="modal"><div class="sheet" id="sheet"></div></div>
 <div id="toast"></div>
+<script src="/finanzas.js"></script>
 <script>
 const money=n=>new Intl.NumberFormat('es-CO',{style:'currency',currency:'COP',maximumFractionDigits:0}).format(n||0);
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
@@ -62,7 +71,7 @@ const $=id=>document.getElementById(id);
 const api=async(m,u,b)=>{const r=await fetch('/api'+u,{method:m,headers:{'Content-Type':'application/json'},body:b?JSON.stringify(b):undefined});
   const d=await r.json().catch(()=>({}));if(r.status===401){location.href='/login.html';throw new Error('Sesión vencida')}if(!r.ok)throw new Error(d.error||'Error del servidor');return d};
 let S=null,V=null,U=null,ME=null,view='mesas',open=null,armed=null,off=0;
-const allTabs=[['mesas','Mesas'],['bar','Bar'],['ventas','Ventas'],['ajustes','Ajustes'],['usuarios','Usuarios']];
+const allTabs=[['mesas','Mesas'],['finanzas','Finanzas'],['bar','Bar'],['ventas','Ventas'],['ajustes','Ajustes'],['usuarios','Usuarios']];
 const tabsFor=()=>ME&&ME.rol==='dueno'?allTabs:[allTabs[0]];
 const now=()=>Date.now()+off;
 const timeCost=t=>t.inicio?Math.round((now()-t.inicio)/3600000*S.rate/100)*100:0;
@@ -83,6 +92,7 @@ function render(){
   <h3>Mesa ${t.id}<span class="tag">${t.inicio?'Ocupada':'Libre'}</span></h3>
   ${tableSvg(!!t.inicio)}<div class="big ck">${t.inicio?clock(now()-t.inicio):'—'}</div>
   <div class="muted ct">${t.inicio?'Total: '+money(timeCost(t)+prodTotal(t)):'Toca para iniciar'}</div></div>`).join('')}</div>`;
+ if(view==='finanzas')m.innerHTML=Fin.html();
  if(view==='bar')m.innerHTML=`<div class="panel"><b>Nuevo producto</b><div class="row" style="margin-top:8px">
   <input id="pn" placeholder="Nombre"><input id="pp" type="number" min="0" placeholder="Precio"><input id="ps" type="number" min="0" placeholder="Stock">
   <button class="pri" data-a="addp">Agregar</button></div></div>
@@ -97,7 +107,7 @@ function render(){
   <div class="panel"><div class="muted">Total histórico</div><div class="big">${money(V.stats.total)}</div></div></div>
   <div class="panel scroll"><table><tr><th>Fecha</th><th>Mesa</th><th>Tiempo</th><th>Mesa $</th><th>Bar $</th><th>Total</th><th>Cobró</th></tr>
   ${V.ventas.map(s=>`<tr><td>${new Date(s.fecha).toLocaleString('es-CO',{dateStyle:'short',timeStyle:'short'})}</td><td>${s.mesa}</td><td>${s.minutos} min</td><td>${money(s.valor_tiempo)}</td><td>${money(s.valor_bar)}</td><td><b>${money(s.total)}</b></td><td>${esc(s.usuario||'')}</td></tr>`).join('')||'<tr><td class="muted">Aún no hay cobros</td></tr>'}</table></div>
-  ${V.ventas.length?`<button class="dng" data-a="clr">${armed==='clr'?'¿Seguro? Toca otra vez para borrar':'Borrar historial'}</button>`:''}`}
+  ${V.ventas.length?`<button class="dng" data-a="clr">${armed==='clr'?'¿Seguro? También se restan de Finanzas':'Borrar historial'}</button>`:''}`}
  }
  if(view==='ajustes')m.innerHTML=`<div class="panel"><div class="row"><label>Tarifa por hora (COP)<input id="rate" type="number" min="0" step="500" value="${S.rate}"></label>
   <label>Número de mesas<input id="nt" type="number" min="1" max="30" value="${S.mesas.length}"></label></div>
@@ -139,7 +149,7 @@ document.addEventListener('click',async e=>{
  if(e.target.tagName==='INPUT')return;
  const a=b.dataset.a,id=+b.dataset.id,t=open?byId(open):null;
  try{
-  if(a==='tab'){view=b.dataset.k;armed=null;if(view==='ventas'){V=null;render();V=await api('GET','/ventas')}if(view==='usuarios'){U=null;render();U=await api('GET','/usuarios')}}
+  if(a==='tab'){view=b.dataset.k;armed=null;if(view==='ventas'){V=null;render();V=await api('GET','/ventas')}if(view==='finanzas')await Fin.abrir(render);if(view==='usuarios'){U=null;render();U=await api('GET','/usuarios')}}
   else if(a==='open'){open=id;armed=null}
   else if(a==='close')closeSheet();
   else if(a==='start')await api('POST',`/mesas/${t.id}/iniciar`);
@@ -176,7 +186,7 @@ function tick(){
   c.querySelector('.ck').textContent=clock(now()-t.inicio);c.querySelector('.ct').textContent='Total: '+money(timeCost(t)+prodTotal(t))});
 }
 setInterval(tick,1000);
-setInterval(async()=>{if(document.activeElement&&document.activeElement.tagName==='INPUT')return;try{const p=JSON.stringify({...S,now:0});await load();if(JSON.stringify({...S,now:0})!==p)render()}catch(_){}},10000);
+setInterval(async()=>{if(view==='finanzas'||(document.activeElement&&document.activeElement.tagName==='INPUT'))return;try{const p=JSON.stringify({...S,now:0});await load();if(JSON.stringify({...S,now:0})!==p)render()}catch(_){}},10000);
 $('out').onclick=async()=>{try{await api('POST','/logout')}catch(_){}location.href='/login.html'};
 (async()=>{try{ME=await api('GET','/yo');$('me').textContent=ME.usuario;await load();render()}catch(e){$('main').innerHTML='<p class="muted">No se pudo conectar: '+esc(e.message)+'</p>'}})();
 </script>
