@@ -34,6 +34,12 @@ Pestaña solo para el dueño: ingresos y gastos del mes, ganancia o pérdida, sa
 ## Ingresos y gastos
 Registro con categoría y método de pago, comprobantes (imagen o PDF, máximo 2 MB, guardados en la base de datos) e historial con filtros.
 
+## Inventario
+Productos, entradas y salidas, costo promedio ponderado, alertas de stock bajo y kardex. Las existencias solo cambian con movimientos (incluidas las ventas en las mesas).
+
+## Cuentas por cobrar y pagar
+Deudas de clientes y con proveedores, abonos parciales, vencimientos (alerta 7 días antes) y fiado al cobrar una mesa.
+
 Roles: el **dueño** ve todo; el **cajero** solo opera las mesas.
 
 Nota: en el plan gratuito de Render el servicio se duerme tras unos minutos sin uso y tarda en despertar; los datos no se pierden porque viven en Neon.

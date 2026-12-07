@@ -36,7 +36,7 @@ const Mov=(()=>{
    <label>Hasta<input type="date" data-filtro="hasta" value="${D.hasta}"></label>
    <label>Tipo<select data-filtro="tipo"><option value="">Todos</option><option value="ingreso" ${F.tipo==='ingreso'?'selected':''}>Ingresos</option><option value="gasto" ${F.tipo==='gasto'?'selected':''}>Gastos</option></select></label></div>
    <div class="row campos"><label>Categoría<select data-filtro="categoria">${ops(['Mesas y bar',...D.categorias],F.categoria,'Todas')}</select></label>
-   <label>Método<select data-filtro="metodo">${ops([...D.metodos,'Pendiente','Sin dato'],F.metodo,'Todos')}</select></label>
+   <label>Método<select data-filtro="metodo">${ops([...D.metodos,'Fiado','Varios','Pendiente','Sin dato'],F.metodo,'Todos')}</select></label>
    <label>Buscar concepto<input data-filtro="texto" value="${esc(F.texto||'')}"></label></div>
    <div id="mlista">${lista()}</div></div>`;
  }

@@ -4,6 +4,7 @@ const path = require('path');
 const crypto = require('crypto');
 const finanzas = require('./finanzas');
 const inventario = require('./inventario');
+const cuentas = require('./cuentas');
 
 const TZ = process.env.TZ_NEGOCIO || 'America/Bogota';
 const pool = new Pool({ connectionString: process.env.DATABASE_URL, ssl: { rejectUnauthorized: false } });
@@ -41,6 +42,7 @@ async function init() {
   `);
   await pool.query(finanzas.esquema);
   await pool.query(inventario.esquema);
+  await pool.query(cuentas.esquema);
   if (!(await q('SELECT 1 FROM usuarios LIMIT 1')).length) {
     const pw = process.env.ADMIN_PASSWORD || process.env.APP_PASSWORD;
     if (!pw || pw.length < 6) throw new Error('Define ADMIN_PASSWORD (mínimo 6 caracteres) para crear el primer usuario');
@@ -153,7 +155,8 @@ app.get('/api/estado', h(async (req, res) => {
     .map(m => ({ id: m.id, inicio: m.inicio == null ? null : Math.round(Number(m.inicio)), split: m.split, items: m.items }));
   const productos = await q('SELECT id, nombre AS n, precio AS p, stock AS s, minimo AS min, costo::float AS c FROM productos ORDER BY nombre');
   if (req.user.rol !== 'dueno') productos.forEach(p => delete p.c); // el cajero no ve costos
-  res.json({ rate: aj.tarifa_hora, mesas, productos, now: Date.now() });
+  const alertas = req.user.rol === 'dueno' ? await cuentas.contarAlertas(q, TZ) : 0;
+  res.json({ rate: aj.tarifa_hora, mesas, productos, alertas, now: Date.now() });
 }));
 
 app.post('/api/mesas/:id/iniciar', h(async (req, res) => {
@@ -194,6 +197,11 @@ app.put('/api/mesas/:id/split', h(async (req, res) => {
 }));
 
 app.post('/api/mesas/:id/cobrar', h(async (req, res) => {
+  const fiado = req.body.metodo === 'Fiado', cliente = String(req.body.cliente || '').trim().slice(0, 80);
+  if (fiado && !cliente) throw err(400, 'Para fiar escribe el nombre del cliente');
+  const vence = req.body.vence || null;
+  if (fiado && vence && !(/^\d{4}-\d{2}-\d{2}$/.test(vence) && !isNaN(Date.parse(vence)) && new Date(vence).toISOString().slice(0, 10) === vence))
+    throw err(400, 'Fecha de vencimiento no válida');
   const venta = await tx(async c => {
     const m = (await c.query('SELECT inicio FROM mesas WHERE id=$1 FOR UPDATE', [req.params.id])).rows[0];
     if (!m || !m.inicio) throw err(409, 'La mesa no está ocupada');
@@ -203,7 +211,11 @@ app.post('/api/mesas/:id/cobrar', h(async (req, res) => {
     const vt = Math.round(ms / 3600000 * tarifa_hora / 100) * 100;
     const vb = items.reduce((a, i) => a + i.p * i.q, 0);
     const v = (await c.query(`INSERT INTO ventas (mesa, minutos, valor_tiempo, valor_bar, total, detalle, usuario, metodo)
-      VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *`, [req.params.id, Math.round(ms / 60000), vt, vb, vt + vb, JSON.stringify(items), req.user.usuario, finanzas.metodoValido(req.body.metodo)])).rows[0];
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *`, [req.params.id, Math.round(ms / 60000), vt, vb, vt + vb, JSON.stringify(items), req.user.usuario, fiado ? 'Fiado' : finanzas.metodoValido(req.body.metodo)])).rows[0];
+    if (fiado && v.total > 0)
+      await c.query(`INSERT INTO movimientos (tipo, concepto, categoria, valor, fecha, vence, usuario, tercero, venta_id)
+        VALUES ('ingreso',$1,'Mesas y bar',$2,(now() AT TIME ZONE $3)::date,$4,$5,$6,$7)`,
+        [`Mesa ${v.mesa}`, v.total, TZ, vence, req.user.usuario, cliente, v.id]);
     await c.query('DELETE FROM consumos WHERE mesa_id=$1', [req.params.id]);
     await c.query('UPDATE mesas SET inicio=NULL, split=NULL WHERE id=$1', [req.params.id]);
     return v;
@@ -275,6 +287,8 @@ app.delete('/api/ventas', soloDueno, h(async (req, res) => {
 app.use('/api/finanzas', soloDueno, finanzas.rutas({ q, h, err, TZ }));
 
 app.use('/api/inventario', soloDueno, inventario.rutas({ q, h, err, tx, TZ, metodoValido: finanzas.metodoValido }));
+
+app.use('/api/cuentas', soloDueno, cuentas.rutas({ q, h, err, tx, TZ, metodoValido: finanzas.metodoValido }));
 
 app.use((e, req, res, next) => {
   if (e.type === 'entity.too.large') return res.status(413).json({ error: 'El archivo supera 2 MB' });

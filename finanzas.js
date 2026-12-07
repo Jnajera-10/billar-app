@@ -37,7 +37,7 @@ function rutas({ q, h, err, TZ }) {
     // Todo lo que suma: cobros de mesas + movimientos manuales
     const base = `WITH t AS (
       SELECT 'ingreso' AS tipo, total::bigint AS valor, (fecha AT TIME ZONE $1)::date AS fecha FROM ventas
-      UNION ALL SELECT tipo, valor::bigint, fecha FROM movimientos)`;
+      UNION ALL SELECT tipo, valor::bigint, fecha FROM movimientos WHERE venta_id IS NULL)`;
     const serie = (await q(`${base},
       meses AS (SELECT generate_series(($2::date - interval '5 months'), $2::date, interval '1 month')::date AS m)
       SELECT to_char(m,'YYYY-MM') AS mes,
@@ -50,18 +50,17 @@ function rutas({ q, h, err, TZ }) {
       WHERE tipo='gasto' AND to_char(fecha,'YYYY-MM')=$1 GROUP BY categoria ORDER BY 2 DESC`, [mes]))
       .map(x => ({ categoria: x.categoria, valor: +x.valor }));
     // Saldo: dinero que realmente entró y salió (lo pendiente no cuenta)
-    const [s] = await q(`SELECT (SELECT saldo_inicial FROM ajustes WHERE id=1) AS inicial,
-      (SELECT COALESCE(SUM(total),0) FROM ventas) AS ventas,
-      COALESCE(SUM(CASE WHEN tipo='ingreso' THEN valor ELSE -valor END) FILTER (WHERE fecha_pago IS NOT NULL),0) AS neto,
-      COALESCE(SUM(valor) FILTER (WHERE tipo='ingreso' AND fecha_pago IS NULL),0) AS cobrar,
-      COALESCE(SUM(valor) FILTER (WHERE tipo='gasto' AND fecha_pago IS NULL),0) AS pagar
-      FROM movimientos`);
-    const cols = `id, tipo, concepto, categoria, valor, to_char(fecha,'YYYY-MM-DD') AS fecha,
-      to_char(vence,'YYYY-MM-DD') AS vence, fecha_pago IS NOT NULL AS pagado`;
-    const pendientes = await q(`SELECT ${cols} FROM movimientos WHERE fecha_pago IS NULL ORDER BY vence NULLS LAST, id`);
-    const movimientos = await q(`SELECT ${cols} FROM movimientos WHERE to_char(fecha,'YYYY-MM')=$1 ORDER BY movimientos.fecha DESC, id DESC`, [mes]);
+    const [s] = await q(`WITH m AS (
+        SELECT x.tipo, x.valor, x.fecha_pago, (SELECT SUM(valor) FROM abonos a WHERE a.movimiento_id = x.id) AS abonado FROM movimientos x),
+      n AS (SELECT tipo, valor, fecha_pago, abonado, COALESCE(abonado, CASE WHEN fecha_pago IS NOT NULL THEN valor ELSE 0 END) AS dinero FROM m)
+      SELECT (SELECT saldo_inicial FROM ajustes WHERE id=1) AS inicial,
+        (SELECT COALESCE(SUM(total),0) FROM ventas WHERE metodo IS DISTINCT FROM 'Fiado') AS ventas,
+        COALESCE(SUM(CASE WHEN tipo='ingreso' THEN dinero ELSE -dinero END),0) AS neto,
+        COALESCE(SUM(valor - COALESCE(abonado,0)) FILTER (WHERE tipo='ingreso' AND fecha_pago IS NULL),0) AS cobrar,
+        COALESCE(SUM(valor - COALESCE(abonado,0)) FILTER (WHERE tipo='gasto' AND fecha_pago IS NULL),0) AS pagar
+      FROM n`);
     res.json({
-      mes, hoy: dia, serie, categorias, pendientes, movimientos,
+      mes, hoy: dia, serie, categorias,
       saldo_inicial: +s.inicial, saldo: +s.inicial + +s.ventas + +s.neto, cobrar: +s.cobrar, pagar: +s.pagar
     });
   }));
@@ -74,20 +73,16 @@ function rutas({ q, h, err, TZ }) {
     const dia = await hoy(), fecha = b.fecha || dia, vence = b.vence || null;
     if (!fechaValida(fecha) || (vence && !fechaValida(vence))) throw err(400, 'Fecha no válida');
     const pagado = b.pagado !== false;
-    const [nuevo] = await q(`INSERT INTO movimientos (tipo, concepto, categoria, valor, fecha, vence, fecha_pago, usuario, metodo)
-      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`,
+    const [nuevo] = await q(`INSERT INTO movimientos (tipo, concepto, categoria, valor, fecha, vence, fecha_pago, usuario, metodo, tercero)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id`,
       [b.tipo, concepto, String(b.categoria || '').trim().slice(0, 40) || 'Otros', valor, fecha,
-        pagado ? null : vence, pagado ? fecha : null, req.user.usuario, pagado ? metodoValido(b.metodo) : null]);
+        pagado ? null : vence, pagado ? fecha : null, req.user.usuario, pagado ? metodoValido(b.metodo) : null, String(b.tercero || '').trim().slice(0, 80) || null]);
     res.json({ ok: true, id: nuevo.id });
   }));
 
-  r.post('/movimientos/:id/pagar', h(async (req, res) => {
-    await q('UPDATE movimientos SET fecha_pago=$2, metodo=$3 WHERE id=$1 AND fecha_pago IS NULL',
-      [parseInt(req.params.id, 10) || 0, await hoy(), metodoValido(req.body.metodo)]);
-    res.json({ ok: true });
-  }));
   r.delete('/movimientos/:id', h(async (req, res) => {
-    await q('DELETE FROM movimientos WHERE id=$1', [parseInt(req.params.id, 10) || 0]);
+    const borrado = await q('DELETE FROM movimientos WHERE id=$1 AND venta_id IS NULL RETURNING id', [parseInt(req.params.id, 10) || 0]);
+    if (!borrado.length) throw err(409, 'No se puede quitar: es un fiado de mesa o ya no existe');
     res.json({ ok: true });
   }));
   r.get('/historial', h(async (req, res) => {
@@ -104,7 +99,7 @@ function rutas({ q, h, err, TZ }) {
       UNION ALL SELECT m.id, m.tipo, m.concepto, m.categoria, m.valor, m.fecha,
         COALESCE(m.metodo, CASE WHEN m.fecha_pago IS NULL THEN 'Pendiente' ELSE 'Sin dato' END), m.fecha_pago IS NOT NULL,
         c.movimiento_id IS NOT NULL, m.usuario, m.id
-      FROM movimientos m LEFT JOIN comprobantes c ON c.movimiento_id = m.id)`;
+      FROM movimientos m LEFT JOIN comprobantes c ON c.movimiento_id = m.id WHERE m.venta_id IS NULL)`;
     const filtro = 'FROM t WHERE ' + donde.join(' AND ');
     const [s] = await q(`${base} SELECT COUNT(*) AS n,
       COALESCE(SUM(valor) FILTER (WHERE tipo='ingreso'),0) AS ingresos,

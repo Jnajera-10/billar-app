@@ -57,6 +57,7 @@ label{display:block;font-size:13px;color:var(--muted)}
 .pista i{display:block;height:8px;border-radius:4px}
 .archivo{display:inline;cursor:pointer;text-decoration:underline;color:var(--text)}a{color:var(--accent)}
 .alerta{border-color:var(--danger)}
+.aviso{color:var(--busy)}summary{cursor:pointer;margin-top:8px}
 </style>
 </head>
 <body>
@@ -68,14 +69,15 @@ label{display:block;font-size:13px;color:var(--muted)}
 <script src="/finanzas.js"></script>
 <script src="/movimientos.js"></script>
 <script src="/inventario.js"></script>
+<script src="/cuentas.js"></script>
 <script>
 const money=n=>new Intl.NumberFormat('es-CO',{style:'currency',currency:'COP',maximumFractionDigits:0}).format(n||0);
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const $=id=>document.getElementById(id);
 const api=async(m,u,b)=>{const r=await fetch('/api'+u,{method:m,headers:{'Content-Type':'application/json'},body:b?JSON.stringify(b):undefined});
   const d=await r.json().catch(()=>({}));if(r.status===401){location.href='/login.html';throw new Error('Sesión vencida')}if(!r.ok)throw new Error(d.error||'Error del servidor');return d};
-let S=null,V=null,U=null,ME=null,view='mesas',open=null,armed=null,off=0,metodo='Efectivo';
-const allTabs=[['mesas','Mesas'],['finanzas','Finanzas'],['movs','Ingresos y gastos'],['inv','Inventario'],['ventas','Ventas'],['ajustes','Ajustes'],['usuarios','Usuarios']];
+let S=null,V=null,U=null,ME=null,view='mesas',open=null,armed=null,off=0,metodo='Efectivo',cliente='',venceF='';
+const allTabs=[['mesas','Mesas'],['finanzas','Finanzas'],['movs','Ingresos y gastos'],['inv','Inventario'],['cta','Cuentas'],['ventas','Ventas'],['ajustes','Ajustes'],['usuarios','Usuarios']];
 const tabsFor=()=>ME&&ME.rol==='dueno'?allTabs:[allTabs[0]];
 const now=()=>Date.now()+off;
 const timeCost=t=>t.inicio?Math.round((now()-t.inicio)/3600000*S.rate/100)*100:0;
@@ -90,7 +92,7 @@ async function load(){S=await api('GET','/estado');off=S.now-Date.now()}
 
 function render(){
  if(!S)return;
- $('nav').innerHTML=tabsFor().map(([k,l])=>`<button data-a="tab" data-k="${k}" class="${view===k?'on':''}">${l}${k==='inv'&&Inv.bajos().length?` (${Inv.bajos().length} bajos)`:''}</button>`).join('');
+ $('nav').innerHTML=tabsFor().map(([k,l])=>`<button data-a="tab" data-k="${k}" class="${view===k?'on':''}">${l}${k==='inv'&&Inv.bajos().length?` (${Inv.bajos().length} bajos)`:''}${k==='cta'&&S.alertas?` (${S.alertas} por vencer o vencidas)`:''}</button>`).join('');
  const m=$('main');
  if(view==='mesas')m.innerHTML=`<div class="grid">${S.mesas.map(t=>`<div class="card ${t.inicio?'busy':''}" data-a="open" data-id="${t.id}" data-card="${t.id}">
   <h3>Mesa ${t.id}<span class="tag">${t.inicio?'Ocupada':'Libre'}</span></h3>
@@ -99,6 +101,7 @@ function render(){
  if(view==='finanzas')m.innerHTML=Fin.html();
  if(view==='movs')m.innerHTML=Mov.html();
  if(view==='inv')m.innerHTML=Inv.html();
+ if(view==='cta')m.innerHTML=Cta.html();
  if(view==='ventas'){
   if(!V){m.innerHTML='<p class="muted">Cargando…</p>'}else{
   m.innerHTML=`<div class="stats"><div class="panel"><div class="muted">Ventas de hoy</div><div class="big">${money(V.stats.hoy_total)}</div></div>
@@ -137,11 +140,12 @@ function renderSheet(){
  <div class="muted" style="margin-top:8px">¿Qué se divide?</div><div class="row"><button data-a="sb" data-k="t" class="${s.b==='t'?'on':''}">Solo mesa</button><button data-a="sb" data-k="a" class="${s.b==='a'?'on':''}">Mesa + bar</button></div>
  <div class="tot g"><span>Cada uno paga</span><span data-live="each">${money(each)}</span></div>
  <div class="muted">${s.p} de ${s.j} pagan <span data-live="base">${money(base)}</span>${s.b==='t'&&pc?' · el bar ('+money(pc)+') se cobra aparte':''}</div></div>`})()}
- <label style="margin-top:12px">Método de pago<select id="metodo">${['Efectivo','Nequi','Daviplata','Tarjeta','Transferencia','Otro'].map(x=>`<option ${x===metodo?'selected':''}>${x}</option>`).join('')}</select></label>
+ <label style="margin-top:12px">Método de pago<select id="metodo">${['Efectivo','Nequi','Daviplata','Tarjeta','Transferencia','Otro','Fiado'].map(x=>`<option ${x===metodo?'selected':''}>${x}</option>`).join('')}</select></label>
+ <div id="fiado" ${metodo==='Fiado'?'':'hidden'}><label>Cliente que queda debiendo<input id="cliente" maxlength="80" value="${esc(cliente)}"></label><label>Vence (opcional)<input id="venceF" type="date" value="${venceF}"></label></div>
  <div class="row" style="margin-top:12px"><button class="pri" data-a="pay">Cobrar y liberar</button><button data-a="close">Cerrar</button>
  <button class="dng" data-a="void">${armed==='void'?'¿Seguro?':'Anular'}</button></div>`;
 }
-function closeSheet(){metodo='Efectivo';open=null;armed=null;$('modal').classList.remove('open')}
+function closeSheet(){metodo='Efectivo';cliente=venceF='';open=null;armed=null;$('modal').classList.remove('open')}
 
 document.addEventListener('click',async e=>{
  const b=e.target.closest('[data-a]');
@@ -149,13 +153,13 @@ document.addEventListener('click',async e=>{
  if(e.target.tagName==='INPUT')return;
  const a=b.dataset.a,id=+b.dataset.id,t=open?byId(open):null;
  try{
-  if(a==='tab'){view=b.dataset.k;armed=null;if(view==='ventas'){V=null;render();V=await api('GET','/ventas')}if(view==='finanzas')await Fin.abrir(render);if(view==='movs')await Mov.abrir(render);if(view==='inv')await Inv.abrir(render);if(view==='usuarios'){U=null;render();U=await api('GET','/usuarios')}}
+  if(a==='tab'){view=b.dataset.k;armed=null;if(view==='ventas'){V=null;render();V=await api('GET','/ventas')}if(view==='finanzas')await Fin.abrir(render);if(view==='movs')await Mov.abrir(render);if(view==='inv')await Inv.abrir(render);if(view==='cta')await Cta.abrir(render);if(view==='usuarios'){U=null;render();U=await api('GET','/usuarios')}}
   else if(a==='open'){open=id;armed=null}
   else if(a==='close')closeSheet();
   else if(a==='start')await api('POST',`/mesas/${t.id}/iniciar`);
   else if(a==='add')await api('POST',`/mesas/${t.id}/agregar`,{producto_id:id});
   else if(a==='rm')await api('POST',`/mesas/${t.id}/quitar`,{producto_id:id});
-  else if(a==='pay'){await api('POST',`/mesas/${t.id}/cobrar`,{metodo});closeSheet()}
+  else if(a==='pay'){await api('POST',`/mesas/${t.id}/cobrar`,{metodo,cliente,vence:venceF});closeSheet()}
   else if(a==='void'){if(armed!=='void')armed='void';else{await api('POST',`/mesas/${t.id}/anular`);closeSheet()}}
   else if(a==='sj'){const s={...spl(t)};s.j=id;if(s.p>id)s.p=id;t.split=s;render();await api('PUT',`/mesas/${t.id}/split`,s)}
   else if(a==='sp'){const s={...spl(t),p:id};t.split=s;render();await api('PUT',`/mesas/${t.id}/split`,s)}
@@ -170,7 +174,11 @@ document.addEventListener('click',async e=>{
  render();
 });
 document.addEventListener('change',e=>{
- if(e.target.id==='metodo')metodo=e.target.value;
+ if(e.target.id==='metodo'){metodo=e.target.value;$('fiado').hidden=metodo!=='Fiado'}
+});
+document.addEventListener('input',e=>{
+ if(e.target.id==='cliente')cliente=e.target.value;
+ if(e.target.id==='venceF')venceF=e.target.value;
 });
 $('theme').onclick=()=>{const r=document.documentElement,d=r.dataset.theme==='dark'||(!r.dataset.theme&&matchMedia('(prefers-color-scheme:dark)').matches);r.dataset.theme=d?'light':'dark'};
 function live(t){const tc=timeCost(t),pc=prodTotal(t),s=spl(t),base=s.b==='t'?tc:tc+pc;
@@ -182,7 +190,7 @@ function tick(){
   c.querySelector('.ck').textContent=clock(now()-t.inicio);c.querySelector('.ct').textContent='Total: '+money(timeCost(t)+prodTotal(t))});
 }
 setInterval(tick,1000);
-setInterval(async()=>{if(view==='finanzas'||view==='movs'||view==='inv'||(document.activeElement&&document.activeElement.tagName==='INPUT'))return;try{const p=JSON.stringify({...S,now:0});await load();if(JSON.stringify({...S,now:0})!==p)render()}catch(_){}},10000);
+setInterval(async()=>{if(view==='finanzas'||view==='movs'||view==='inv'||view==='cta'||(document.activeElement&&document.activeElement.tagName==='INPUT'))return;try{const p=JSON.stringify({...S,now:0});await load();if(JSON.stringify({...S,now:0})!==p)render()}catch(_){}},10000);
 $('out').onclick=async()=>{try{await api('POST','/logout')}catch(_){}location.href='/login.html'};
 (async()=>{try{ME=await api('GET','/yo');$('me').textContent=ME.usuario;await load();render()}catch(e){$('main').innerHTML='<p class="muted">No se pudo conectar: '+esc(e.message)+'</p>'}})();
 </script>
