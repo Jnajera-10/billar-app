@@ -25,7 +25,7 @@ const Fin=(()=>{
   const l=D.pendientes.filter(m=>m.tipo===tipo);
   return `<div class="panel scroll"><b>${titulo}</b><table>${l.map(m=>`<tr><td>${esc(m.concepto)}<br>
   <small class="${m.vence&&m.vence<D.hoy?'neg':'muted'}">${m.vence?(m.vence<D.hoy?'Venció ':'Vence ')+dia(m.vence):'Sin vencimiento'}</small></td>
-  <td>${money(m.valor)}</td><td><button data-f="pagar" data-id="${m.id}">${accion}</button> ${borrar(m)}</td></tr>`).join('')||'<tr><td class="muted">No hay cuentas pendientes</td></tr>'}</table></div>`;
+  <td>${money(m.valor)}</td><td><select id="fm${m.id}" aria-label="Método de pago" style="width:auto">${['Efectivo','Nequi','Daviplata','Tarjeta','Transferencia','Otro'].map(x=>`<option>${x}</option>`).join('')}</select> <button data-f="pagar" data-id="${m.id}">${accion}</button> ${borrar(m)}</td></tr>`).join('')||'<tr><td class="muted">No hay cuentas pendientes</td></tr>'}</table></div>`;
  }
 
  function html(){
@@ -36,20 +36,7 @@ const Fin=(()=>{
   ${tarjeta(res<0?'Pérdida del mes':'Ganancia del mes',Math.abs(res),res<0?'neg':'pos')}${tarjeta('Saldo disponible hoy',D.saldo,D.saldo<0?'neg':'')}
   ${tarjeta('Por cobrar',D.cobrar)}${tarjeta('Por pagar',D.pagar)}</div>
   ${grafico()}${porCategoria()}
-  <div class="panel"><b>Registrar ingreso o gasto</b>
-   <div class="row campos"><label>Tipo<select id="ftipo"><option value="gasto">Gasto</option><option value="ingreso">Ingreso</option></select></label>
-   <label>Concepto<input id="fcon" maxlength="120" placeholder="Arriendo, surtido…"></label>
-   <label>Categoría<input id="fcat" maxlength="40" list="cats" placeholder="Otros"></label>
-   <label>Valor (COP)<input id="fval" type="number" min="1"></label></div>
-   <datalist id="cats">${['Arriendo','Servicios','Nómina','Surtido bar','Mantenimiento','Impuestos','Otros'].map(c=>`<option value="${c}">`).join('')}</datalist>
-   <div class="row campos"><label>Fecha<input id="ffec" type="date" value="${D.hoy}"></label>
-   <label>Estado<select id="fest"><option value="1">Ya se pagó / cobró</option><option value="0">Queda pendiente</option></select></label>
-   <label>Vence (si queda pendiente)<input id="fven" type="date"></label>
-   <button class="pri" data-f="add">Registrar</button></div>
-   <p class="muted">Los cobros de las mesas ya se suman solos: no los registres aquí otra vez.</p></div>
   ${cuentas('ingreso','Cuentas por cobrar','Cobrada')}${cuentas('gasto','Cuentas por pagar','Pagada')}
-  <div class="panel scroll"><b>Movimientos manuales del mes</b><table>${D.movimientos.map(m=>`<tr><td>${dia(m.fecha)}</td><td>${esc(m.concepto)}<br><small class="muted">${esc(m.categoria)}${m.pagado?'':', pendiente'}</small></td>
-  <td class="${m.tipo==='gasto'?'neg':'pos'}">${m.tipo==='gasto'?'−':'+'}${money(m.valor)}</td><td>${borrar(m)}</td></tr>`).join('')||'<tr><td class="muted">Sin movimientos</td></tr>'}</table></div>
   <div class="panel"><div class="row"><label>Saldo inicial (dinero que había antes de usar el sistema)<input id="fsi" type="number" value="${D.saldo_inicial}"></label>
   <button data-f="saldo">Guardar saldo inicial</button></div></div>`;
  }
@@ -63,10 +50,8 @@ const Fin=(()=>{
    if(a==='del'&&armado!==id){armado=id;redibujar();return}
    b.disabled=true;
    if(a==='del')await api('DELETE','/finanzas/movimientos/'+id);
-   if(a==='pagar')await api('POST',`/finanzas/movimientos/${id}/pagar`);
+   if(a==='pagar')await api('POST',`/finanzas/movimientos/${id}/pagar`,{metodo:$('fm'+id).value});
    if(a==='saldo')await api('PUT','/finanzas/saldo-inicial',{valor:$('fsi').value});
-   if(a==='add')await api('POST','/finanzas/movimientos',{tipo:$('ftipo').value,concepto:$('fcon').value,categoria:$('fcat').value,
-    valor:$('fval').value,fecha:$('ffec').value,pagado:$('fest').value==='1',vence:$('fven').value});
    armado=null;await cargar();toast('Guardado',true);
   }catch(x){b.disabled=false;toast(x.message)}
  });

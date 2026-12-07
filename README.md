@@ -28,6 +28,12 @@ npm start                # http://localhost:3000
    - `ADMIN_USER` (opcional) = nombre del primer usuario, por defecto `admin`
 5. Despliega y entra con ese usuario. Desde la pestaña **Usuarios** (rol dueño) creas cajeros y cambias claves.
 
+## Finanzas
+Pestaña solo para el dueño: ingresos y gastos del mes, ganancia o pérdida, saldo disponible, cuentas por cobrar y pagar y gráficos. Los cobros de mesas se suman solos; los demás ingresos y gastos se registran a mano.
+
+## Ingresos y gastos
+Registro con categoría y método de pago, comprobantes (imagen o PDF, máximo 2 MB, guardados en la base de datos) e historial con filtros.
+
 Roles: el **dueño** ve todo; el **cajero** solo opera las mesas.
 
 Nota: en el plan gratuito de Render el servicio se duerme tras unos minutos sin uso y tarda en despertar; los datos no se pierden porque viven en Neon.

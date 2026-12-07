@@ -198,8 +198,8 @@ app.post('/api/mesas/:id/cobrar', h(async (req, res) => {
     const ms = Date.now() - new Date(m.inicio).getTime();
     const vt = Math.round(ms / 3600000 * tarifa_hora / 100) * 100;
     const vb = items.reduce((a, i) => a + i.p * i.q, 0);
-    const v = (await c.query(`INSERT INTO ventas (mesa, minutos, valor_tiempo, valor_bar, total, detalle, usuario)
-      VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING *`, [req.params.id, Math.round(ms / 60000), vt, vb, vt + vb, JSON.stringify(items), req.user.usuario])).rows[0];
+    const v = (await c.query(`INSERT INTO ventas (mesa, minutos, valor_tiempo, valor_bar, total, detalle, usuario, metodo)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *`, [req.params.id, Math.round(ms / 60000), vt, vb, vt + vb, JSON.stringify(items), req.user.usuario, finanzas.metodoValido(req.body.metodo)])).rows[0];
     await c.query('DELETE FROM consumos WHERE mesa_id=$1', [req.params.id]);
     await c.query('UPDATE mesas SET inicio=NULL, split=NULL WHERE id=$1', [req.params.id]);
     return v;
@@ -253,7 +253,7 @@ app.get('/api/ventas', soloDueno, h(async (req, res) => {
     COALESCE(SUM(total) FILTER (WHERE (fecha AT TIME ZONE $1)::date = (now() AT TIME ZONE $1)::date),0) AS hoy_total,
     COUNT(*) FILTER (WHERE (fecha AT TIME ZONE $1)::date = (now() AT TIME ZONE $1)::date) AS hoy_n,
     COALESCE(SUM(total),0) AS total FROM ventas`, [TZ]);
-  const ventas = await q('SELECT fecha, mesa, minutos, valor_tiempo, valor_bar, total, usuario FROM ventas ORDER BY fecha DESC LIMIT 200');
+  const ventas = await q('SELECT fecha, mesa, minutos, valor_tiempo, valor_bar, total, usuario, metodo FROM ventas ORDER BY fecha DESC LIMIT 200');
   res.json({ stats: { hoy_total: +s.hoy_total, hoy_n: +s.hoy_n, total: +s.total }, ventas });
 }));
 app.delete('/api/ventas', soloDueno, h(async (req, res) => {
@@ -262,6 +262,11 @@ app.delete('/api/ventas', soloDueno, h(async (req, res) => {
 }));
 
 app.use('/api/finanzas', soloDueno, finanzas.rutas({ q, h, err, TZ }));
+
+app.use((e, req, res, next) => {
+  if (e.type === 'entity.too.large') return res.status(413).json({ error: 'El archivo supera 2 MB' });
+  next(e);
+});
 
 const port = process.env.PORT || 3000;
 init().then(() => app.listen(port, () => console.log('Billar escuchando en puerto ' + port)))
