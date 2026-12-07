@@ -24,8 +24,11 @@ npm start                # http://localhost:3000
    - Start Command: `npm start`
 4. En **Environment** agrega:
    - `DATABASE_URL` = tu cadena de Neon
-   - `APP_PASSWORD` = una contraseña (recomendado: sin esto cualquiera con el enlace puede usar la app)
-5. Despliega. El navegador pedirá usuario (cualquiera) y la contraseña.
+   - `ADMIN_PASSWORD` = la clave del primer usuario (mínimo 6 caracteres). Si ya tenías `APP_PASSWORD`, también sirve.
+   - `ADMIN_USER` (opcional) = nombre del primer usuario, por defecto `admin`
+5. Despliega y entra con ese usuario. Desde la pestaña **Usuarios** (rol dueño) creas cajeros y cambias claves.
+
+Roles: el **dueño** ve todo; el **cajero** solo opera las mesas.
 
 Nota: en el plan gratuito de Render el servicio se duerme tras unos minutos sin uso y tarda en despertar; los datos no se pierden porque viven en Neon.
 

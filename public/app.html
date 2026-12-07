@@ -15,12 +15,12 @@ h1{font-size:20px;margin:0}
 nav{display:flex;gap:6px;padding:6px 16px;max-width:1000px;margin:auto;overflow-x:auto}
 nav button{flex:1;white-space:nowrap}
 main{max-width:1000px;margin:auto;padding:8px 16px 40px}
-button,input{font:inherit;color:inherit}
+button,input,select{font:inherit;color:inherit}
 button{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:9px 14px;cursor:pointer}
 button.on,button.pri{background:var(--accent);color:var(--accent-t);border-color:var(--accent);font-weight:600}
 button.dng{color:var(--danger);border-color:var(--danger)}
 button:disabled{opacity:.45;cursor:not-allowed}
-input{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px 10px;width:100%}
+input,select{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px 10px;width:100%}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:12px}
 .card{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:14px;cursor:pointer}
 .card.busy{border-color:var(--busy)}
@@ -50,7 +50,7 @@ th{color:var(--muted);font-weight:500;font-size:13px}
 </style>
 </head>
 <body>
-<header><h1>🎱 Gestión de Billar</h1><button id="theme" aria-label="Cambiar tema">◐</button></header>
+<header><h1>🎱 Gestión de Billar</h1><div style="display:flex;gap:8px;align-items:center"><span id="me" class="muted"></span><button id="theme" aria-label="Cambiar tema">◐</button><button id="out">Salir</button></div></header>
 <nav id="nav"></nav>
 <main id="main"><p class="muted">Cargando…</p></main>
 <div id="modal"><div class="sheet" id="sheet"></div></div>
@@ -60,28 +60,29 @@ const money=n=>new Intl.NumberFormat('es-CO',{style:'currency',currency:'COP',ma
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const $=id=>document.getElementById(id);
 const api=async(m,u,b)=>{const r=await fetch('/api'+u,{method:m,headers:{'Content-Type':'application/json'},body:b?JSON.stringify(b):undefined});
-  const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.error||'Error del servidor');return d};
-let S=null,V=null,view='mesas',open=null,armed=null,off=0;
-const tabs=[['mesas','Mesas'],['bar','Bar'],['ventas','Ventas'],['ajustes','Ajustes']];
+  const d=await r.json().catch(()=>({}));if(r.status===401){location.href='/login.html';throw new Error('Sesión vencida')}if(!r.ok)throw new Error(d.error||'Error del servidor');return d};
+let S=null,V=null,U=null,ME=null,view='mesas',open=null,armed=null,off=0;
+const allTabs=[['mesas','Mesas'],['bar','Bar'],['ventas','Ventas'],['ajustes','Ajustes'],['usuarios','Usuarios']];
+const tabsFor=()=>ME&&ME.rol==='dueno'?allTabs:[allTabs[0]];
 const now=()=>Date.now()+off;
 const timeCost=t=>t.inicio?Math.round((now()-t.inicio)/3600000*S.rate/100)*100:0;
 const prodTotal=t=>t.items.reduce((a,i)=>a+i.p*i.q,0);
 const clock=ms=>{const s=Math.max(0,Math.floor(ms/1000)),p=n=>String(n).padStart(2,'0');return p(Math.floor(s/3600))+':'+p(Math.floor(s%3600/60))+':'+p(s%60)};
 const byId=id=>S.mesas.find(t=>t.id===id);
 const spl=t=>t.split||{j:2,p:1,b:'t'};
-let tt;const toast=m=>{const e=$('toast');e.textContent=m;e.style.display='block';clearTimeout(tt);tt=setTimeout(()=>e.style.display='none',3500)};
+let tt;const toast=(m,ok)=>{const e=$('toast');e.style.background=ok?'var(--accent)':'var(--danger)';e.textContent=m;e.style.display='block';clearTimeout(tt);tt=setTimeout(()=>e.style.display='none',3500)};
 const tableSvg=b=>`<svg viewBox="0 0 120 66" style="width:100%;height:auto;display:block;margin:2px 0 8px" aria-hidden="true"><rect width="120" height="66" rx="8" fill="#6b3f1d"/><rect x="6" y="6" width="108" height="54" rx="4" fill="${b?'#0b7a4b':'#4d6b5b'}"/><line x1="30" y1="6" x2="30" y2="60" stroke="#fff" stroke-opacity=".25"/>${[[6,6],[60,5],[114,6],[6,60],[60,61],[114,60]].map(p=>`<circle cx="${p[0]}" cy="${p[1]}" r="4.6" fill="#111"/>`).join('')}${b?'<circle cx="78" cy="33" r="3" fill="#dc2626"/><circle cx="84" cy="30" r="3" fill="#facc15"/><circle cx="84" cy="36" r="3" fill="#2563eb"/><circle cx="90" cy="27" r="3" fill="#111"/><circle cx="90" cy="39" r="3" fill="#ea580c"/><circle cx="40" cy="33" r="3" fill="#fff"/>':'<circle cx="40" cy="33" r="3" fill="#fff" fill-opacity=".6"/>'}</svg>`;
 
 async function load(){S=await api('GET','/estado');off=S.now-Date.now()}
 
 function render(){
  if(!S)return;
- $('nav').innerHTML=tabs.map(([k,l])=>`<button data-a="tab" data-k="${k}" class="${view===k?'on':''}">${l}</button>`).join('');
+ $('nav').innerHTML=tabsFor().map(([k,l])=>`<button data-a="tab" data-k="${k}" class="${view===k?'on':''}">${l}</button>`).join('');
  const m=$('main');
- if(view==='mesas')m.innerHTML=`<div class="grid">${S.mesas.map(t=>`<div class="card ${t.inicio?'busy':''}" data-a="open" data-id="${t.id}">
+ if(view==='mesas')m.innerHTML=`<div class="grid">${S.mesas.map(t=>`<div class="card ${t.inicio?'busy':''}" data-a="open" data-id="${t.id}" data-card="${t.id}">
   <h3>Mesa ${t.id}<span class="tag">${t.inicio?'Ocupada':'Libre'}</span></h3>
-  ${tableSvg(!!t.inicio)}<div class="big">${t.inicio?clock(now()-t.inicio):'—'}</div>
-  <div class="muted">${t.inicio?'Total: '+money(timeCost(t)+prodTotal(t)):'Toca para iniciar'}</div></div>`).join('')}</div>`;
+  ${tableSvg(!!t.inicio)}<div class="big ck">${t.inicio?clock(now()-t.inicio):'—'}</div>
+  <div class="muted ct">${t.inicio?'Total: '+money(timeCost(t)+prodTotal(t)):'Toca para iniciar'}</div></div>`).join('')}</div>`;
  if(view==='bar')m.innerHTML=`<div class="panel"><b>Nuevo producto</b><div class="row" style="margin-top:8px">
   <input id="pn" placeholder="Nombre"><input id="pp" type="number" min="0" placeholder="Precio"><input id="ps" type="number" min="0" placeholder="Stock">
   <button class="pri" data-a="addp">Agregar</button></div></div>
@@ -94,14 +95,17 @@ function render(){
   m.innerHTML=`<div class="stats"><div class="panel"><div class="muted">Ventas de hoy</div><div class="big">${money(V.stats.hoy_total)}</div></div>
   <div class="panel"><div class="muted">Cobros hoy</div><div class="big">${V.stats.hoy_n}</div></div>
   <div class="panel"><div class="muted">Total histórico</div><div class="big">${money(V.stats.total)}</div></div></div>
-  <div class="panel scroll"><table><tr><th>Fecha</th><th>Mesa</th><th>Tiempo</th><th>Mesa $</th><th>Bar $</th><th>Total</th></tr>
-  ${V.ventas.map(s=>`<tr><td>${new Date(s.fecha).toLocaleString('es-CO',{dateStyle:'short',timeStyle:'short'})}</td><td>${s.mesa}</td><td>${s.minutos} min</td><td>${money(s.valor_tiempo)}</td><td>${money(s.valor_bar)}</td><td><b>${money(s.total)}</b></td></tr>`).join('')||'<tr><td class="muted">Aún no hay cobros</td></tr>'}</table></div>
+  <div class="panel scroll"><table><tr><th>Fecha</th><th>Mesa</th><th>Tiempo</th><th>Mesa $</th><th>Bar $</th><th>Total</th><th>Cobró</th></tr>
+  ${V.ventas.map(s=>`<tr><td>${new Date(s.fecha).toLocaleString('es-CO',{dateStyle:'short',timeStyle:'short'})}</td><td>${s.mesa}</td><td>${s.minutos} min</td><td>${money(s.valor_tiempo)}</td><td>${money(s.valor_bar)}</td><td><b>${money(s.total)}</b></td><td>${esc(s.usuario||'')}</td></tr>`).join('')||'<tr><td class="muted">Aún no hay cobros</td></tr>'}</table></div>
   ${V.ventas.length?`<button class="dng" data-a="clr">${armed==='clr'?'¿Seguro? Toca otra vez para borrar':'Borrar historial'}</button>`:''}`}
  }
  if(view==='ajustes')m.innerHTML=`<div class="panel"><div class="row"><label>Tarifa por hora (COP)<input id="rate" type="number" min="0" step="500" value="${S.rate}"></label>
   <label>Número de mesas<input id="nt" type="number" min="1" max="30" value="${S.mesas.length}"></label></div>
   <p class="muted">El tiempo se cobra por minuto transcurrido, redondeado a 100 pesos. Los datos se guardan en la base de datos.</p>
   <button class="pri" data-a="setcfg">Guardar ajustes</button> <span id="ok" class="muted"></span></div>`;
+ if(view==='usuarios'){if(!U){m.innerHTML='<p class="muted">Cargando…</p>'}else m.innerHTML=`<div class="panel"><b>Nuevo usuario</b><div class="row" style="margin-top:8px"><input id="un" placeholder="Usuario"><input id="up" type="password" placeholder="Clave (mín. 6)"><select id="ur"><option value="cajero">Cajero</option><option value="dueno">Dueño</option></select><button class="pri" data-a="addu">Crear</button></div>
+  <p class="muted" style="margin-bottom:0">El cajero solo ve las mesas. El dueño ve todo.</p></div>
+  <div class="panel scroll"><table><tr><th>Usuario</th><th>Rol</th><th>Nueva clave</th><th></th></tr>${U.map(u=>`<tr><td>${esc(u.usuario)}</td><td>${u.rol==='dueno'?'Dueño':'Cajero'}</td><td><input type="password" id="pw${u.id}" placeholder="Nueva clave" style="width:140px"></td><td><button data-a="pwu" data-id="${u.id}">Cambiar</button> ${u.id===ME.id?'':`<button class="dng" data-a="delu" data-id="${u.id}">${armed==='u'+u.id?'¿Seguro?':'Quitar'}</button>`}</td></tr>`).join('')}</table></div>`}
  if(open)renderSheet();
 }
 
@@ -112,18 +116,18 @@ function renderSheet(){
  const tc=timeCost(t),pc=prodTotal(t);
  if(!t.inicio){sh.innerHTML=`<h2 style="margin-top:0">Mesa ${t.id}</h2><p class="muted">Tarifa: ${money(S.rate)} por hora.</p>
   <div class="row"><button class="pri" data-a="start">▶ Iniciar tiempo</button><button data-a="close">Cerrar</button></div>`;return}
- sh.innerHTML=`<h2 style="margin-top:0">Mesa ${t.id}</h2><div class="big">${clock(now()-t.inicio)}</div>
+ sh.innerHTML=`<h2 style="margin-top:0">Mesa ${t.id}</h2><div class="big" data-live="clock">${clock(now()-t.inicio)}</div>
  <b>Agregar producto</b><div class="pg">${S.productos.map(p=>`<button data-a="add" data-id="${p.id}" ${p.s<1?'disabled':''}>${esc(p.n)}<small>${money(p.p)} · ${p.s} disp.</small></button>`).join('')||'<span class="muted">Crea productos en la pestaña Bar</span>'}</div>
  ${t.items.map(i=>`<div class="tot"><span>${i.q} × ${esc(i.n)}</span><span>${money(i.p*i.q)} <button data-a="rm" data-id="${i.id}" style="padding:2px 9px">−</button></span></div>`).join('')}
- <div class="tot"><span>Tiempo de mesa</span><span>${money(tc)}</span></div>
+ <div class="tot"><span>Tiempo de mesa</span><span data-live="tc">${money(tc)}</span></div>
  <div class="tot"><span>Productos</span><span>${money(pc)}</span></div>
- <div class="tot g"><span>Total</span><span>${money(tc+pc)}</span></div>
+ <div class="tot g"><span>Total</span><span data-live="tot">${money(tc+pc)}</span></div>
  ${(()=>{const s=spl(t),base=s.b==='t'?tc:tc+pc,each=Math.ceil(base/s.p/100)*100,nums=n=>Array.from({length:n},(_,i)=>i+1);return `<div class="panel" style="margin-top:12px"><b>🧮 Dividir la cuenta</b>
  <div class="muted" style="margin-top:8px">¿Cuántos juegan?</div><div class="row">${[2,3,4].map(n=>`<button data-a="sj" data-id="${n}" class="${s.j===n?'on':''}">${n}</button>`).join('')}</div>
  <div class="muted" style="margin-top:8px">¿Cuántos pagan (los que perdieron)?</div><div class="row">${nums(s.j).map(n=>`<button data-a="sp" data-id="${n}" class="${s.p===n?'on':''}">${n}</button>`).join('')}</div>
  <div class="muted" style="margin-top:8px">¿Qué se divide?</div><div class="row"><button data-a="sb" data-k="t" class="${s.b==='t'?'on':''}">Solo mesa</button><button data-a="sb" data-k="a" class="${s.b==='a'?'on':''}">Mesa + bar</button></div>
- <div class="tot g"><span>Cada uno paga</span><span>${money(each)}</span></div>
- <div class="muted">${s.p} de ${s.j} pagan ${money(base)}${s.b==='t'&&pc?' · el bar ('+money(pc)+') se cobra aparte':''}</div></div>`})()}
+ <div class="tot g"><span>Cada uno paga</span><span data-live="each">${money(each)}</span></div>
+ <div class="muted">${s.p} de ${s.j} pagan <span data-live="base">${money(base)}</span>${s.b==='t'&&pc?' · el bar ('+money(pc)+') se cobra aparte':''}</div></div>`})()}
  <div class="row" style="margin-top:12px"><button class="pri" data-a="pay">Cobrar y liberar</button><button data-a="close">Cerrar</button>
  <button class="dng" data-a="void">${armed==='void'?'¿Seguro?':'Anular'}</button></div>`;
 }
@@ -135,7 +139,7 @@ document.addEventListener('click',async e=>{
  if(e.target.tagName==='INPUT')return;
  const a=b.dataset.a,id=+b.dataset.id,t=open?byId(open):null;
  try{
-  if(a==='tab'){view=b.dataset.k;armed=null;if(view==='ventas'){V=null;render();V=await api('GET','/ventas')}}
+  if(a==='tab'){view=b.dataset.k;armed=null;if(view==='ventas'){V=null;render();V=await api('GET','/ventas')}if(view==='usuarios'){U=null;render();U=await api('GET','/usuarios')}}
   else if(a==='open'){open=id;armed=null}
   else if(a==='close')closeSheet();
   else if(a==='start')await api('POST',`/mesas/${t.id}/iniciar`);
@@ -149,6 +153,9 @@ document.addEventListener('click',async e=>{
   else if(a==='addp'){await api('POST','/productos',{n:$('pn').value,p:$('pp').value,s:$('ps').value})}
   else if(a==='delp'){if(armed!=='p'+id)armed='p'+id;else{await api('DELETE','/productos/'+id);armed=null}}
   else if(a==='clr'){if(armed!=='clr')armed='clr';else{await api('DELETE','/ventas');armed=null;V=await api('GET','/ventas')}}
+  else if(a==='addu'){await api('POST','/usuarios',{usuario:$('un').value,clave:$('up').value,rol:$('ur').value});U=await api('GET','/usuarios')}
+  else if(a==='pwu'){await api('PUT','/usuarios/'+id,{clave:$('pw'+id).value});toast('Clave cambiada',true)}
+  else if(a==='delu'){if(armed!=='u'+id)armed='u'+id;else{await api('DELETE','/usuarios/'+id);armed=null;U=await api('GET','/usuarios')}}
   else if(a==='setcfg'){await api('PUT','/ajustes',{rate:$('rate').value,mesas:$('nt').value});await load();render();$('ok').textContent='Guardado ✓';return}
   if(a!=='tab')await load();
  }catch(err){toast(err.message);try{await load()}catch(_){}}
@@ -160,9 +167,18 @@ document.addEventListener('change',async e=>{
  try{await api('PUT','/productos/'+id,a==='ep'?{p:e.target.value}:{s:e.target.value});await load()}catch(err){toast(err.message)}
 });
 $('theme').onclick=()=>{const r=document.documentElement,d=r.dataset.theme==='dark'||(!r.dataset.theme&&matchMedia('(prefers-color-scheme:dark)').matches);r.dataset.theme=d?'light':'dark'};
-setInterval(()=>{if(view==='mesas'||open)render()},1000);
-setInterval(async()=>{if(document.activeElement&&document.activeElement.tagName==='INPUT')return;try{await load();if(view!=='ventas'||V)render()}catch(_){}},10000);
-load().then(render).catch(e=>{$('main').innerHTML='<p class="muted">No se pudo conectar: '+esc(e.message)+'</p>'});
+function live(t){const tc=timeCost(t),pc=prodTotal(t),s=spl(t),base=s.b==='t'?tc:tc+pc;
+ return{clock:t.inicio?clock(now()-t.inicio):'—',tc:money(tc),tot:money(tc+pc),base:money(base),each:money(Math.ceil(base/s.p/100)*100)}}
+function tick(){
+ if(!S)return;
+ if(open){const t=byId(open);if(t&&t.inicio){const v=live(t);document.querySelectorAll('#sheet [data-live]').forEach(e=>{e.textContent=v[e.dataset.live]})}}
+ if(view==='mesas')S.mesas.forEach(t=>{if(!t.inicio)return;const c=document.querySelector('[data-card="'+t.id+'"]');if(!c)return;
+  c.querySelector('.ck').textContent=clock(now()-t.inicio);c.querySelector('.ct').textContent='Total: '+money(timeCost(t)+prodTotal(t))});
+}
+setInterval(tick,1000);
+setInterval(async()=>{if(document.activeElement&&document.activeElement.tagName==='INPUT')return;try{const p=JSON.stringify({...S,now:0});await load();if(JSON.stringify({...S,now:0})!==p)render()}catch(_){}},10000);
+$('out').onclick=async()=>{try{await api('POST','/logout')}catch(_){}location.href='/login.html'};
+(async()=>{try{ME=await api('GET','/yo');$('me').textContent=ME.usuario;await load();render()}catch(e){$('main').innerHTML='<p class="muted">No se pudo conectar: '+esc(e.message)+'</p>'}})();
 </script>
 </body>
 </html>

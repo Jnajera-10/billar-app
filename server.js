@@ -1,6 +1,7 @@
 const express = require('express');
 const { Pool } = require('pg');
 const path = require('path');
+const crypto = require('crypto');
 
 const TZ = process.env.TZ_NEGOCIO || 'America/Bogota';
 const pool = new Pool({ connectionString: process.env.DATABASE_URL, ssl: { rejectUnauthorized: false } });
@@ -31,8 +32,18 @@ async function init() {
     CREATE TABLE IF NOT EXISTS ventas (
       id serial PRIMARY KEY, fecha timestamptz NOT NULL DEFAULT now(), mesa int NOT NULL, minutos int NOT NULL,
       valor_tiempo int NOT NULL, valor_bar int NOT NULL, total int NOT NULL, detalle jsonb NOT NULL DEFAULT '[]');
+    ALTER TABLE ventas ADD COLUMN IF NOT EXISTS usuario text;
+    CREATE TABLE IF NOT EXISTS usuarios (id serial PRIMARY KEY, usuario text NOT NULL, clave_hash text NOT NULL, rol text NOT NULL DEFAULT 'cajero');
+    CREATE UNIQUE INDEX IF NOT EXISTS usuarios_usuario_uq ON usuarios (lower(usuario));
     INSERT INTO ajustes (id) VALUES (1) ON CONFLICT DO NOTHING;
   `);
+  if (!(await q('SELECT 1 FROM usuarios LIMIT 1')).length) {
+    const pw = process.env.ADMIN_PASSWORD || process.env.APP_PASSWORD;
+    if (!pw || pw.length < 6) throw new Error('Define ADMIN_PASSWORD (mínimo 6 caracteres) para crear el primer usuario');
+    const nombre = process.env.ADMIN_USER || 'admin';
+    await q('INSERT INTO usuarios (usuario, clave_hash, rol) VALUES ($1,$2,$3)', [nombre, hashPw(pw), 'dueno']);
+    console.log('Usuario inicial creado: ' + nombre);
+  }
   if (!(await q('SELECT 1 FROM mesas LIMIT 1')).length)
     await q('INSERT INTO mesas (id) SELECT generate_series(1,6)');
   if (!(await q('SELECT 1 FROM productos LIMIT 1')).length)
@@ -43,19 +54,89 @@ async function init() {
 const app = express();
 app.use(express.json());
 
-if (process.env.APP_PASSWORD) {
-  app.use((req, res, next) => {
-    const a = req.headers.authorization || '';
-    if (a.startsWith('Basic ')) {
-      const s = Buffer.from(a.slice(6), 'base64').toString();
-      if (s.slice(s.indexOf(':') + 1) === process.env.APP_PASSWORD) return next();
+app.set('trust proxy', 1);
+
+// ---- Autenticación (usuarios en la base de datos, sesión en cookie firmada) ----
+const SECRET = process.env.SESSION_SECRET ||
+  crypto.createHash('sha256').update('billar|' + (process.env.DATABASE_URL || '')).digest('hex');
+const hashPw = pw => { const s = crypto.randomBytes(16); return s.toString('hex') + ':' + crypto.scryptSync(pw, s, 64).toString('hex'); };
+const checkPw = (pw, stored) => {
+  const [s, hx] = String(stored).split(':');
+  if (!s || !hx) return false;
+  const a = crypto.scryptSync(pw, Buffer.from(s, 'hex'), 64), b = Buffer.from(hx, 'hex');
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+};
+const sign = p => {
+  const d = Buffer.from(JSON.stringify(p)).toString('base64url');
+  return d + '.' + crypto.createHmac('sha256', SECRET).update(d).digest('base64url');
+};
+const verify = t => {
+  const [d, m] = String(t || '').split('.');
+  if (!d || !m) return null;
+  const e = crypto.createHmac('sha256', SECRET).update(d).digest('base64url');
+  if (m.length !== e.length || !crypto.timingSafeEqual(Buffer.from(m), Buffer.from(e))) return null;
+  try { const p = JSON.parse(Buffer.from(d, 'base64url').toString()); return p.exp > Date.now() ? p : null; } catch { return null; }
+};
+const auth = async (req, res, next) => {
+  try {
+    const m = /(?:^|;\s*)sess=([^;]+)/.exec(req.headers.cookie || '');
+    const s = verify(m && decodeURIComponent(m[1]));
+    if (s) {
+      const [u] = await q('SELECT id, usuario, rol FROM usuarios WHERE id=$1', [s.id]);
+      if (u) { req.user = u; return next(); }
     }
-    res.set('WWW-Authenticate', 'Basic realm="Billar"').status(401).send('Acceso restringido');
-  });
-}
-app.use(express.static(path.join(__dirname, 'public')));
+  } catch (e) { console.error(e); }
+  if (req.originalUrl.startsWith('/api')) return res.status(401).json({ error: 'Sesión vencida' });
+  res.redirect('/login.html');
+};
+const soloDueno = (req, res, next) =>
+  req.user.rol === 'dueno' ? next() : res.status(403).json({ error: 'Solo el dueño puede hacer esto' });
 
 app.get('/healthz', (req, res) => res.send('ok'));
+app.use(express.static(path.join(__dirname, 'public'))); // solo login.html
+
+const intentos = new Map();
+app.post('/api/login', h(async (req, res) => {
+  const t = Date.now(), r = intentos.get(req.ip) || { n: 0, t };
+  if (t - r.t > 600000) { r.n = 0; r.t = t; }
+  if (r.n >= 8) throw err(429, 'Demasiados intentos. Espera unos minutos.');
+  const [u] = await q('SELECT * FROM usuarios WHERE lower(usuario)=lower($1)', [String(req.body.usuario || '').trim()]);
+  if (!u || !checkPw(String(req.body.clave || ''), u.clave_hash)) {
+    r.n++; intentos.set(req.ip, r);
+    throw err(401, 'Usuario o contraseña incorrectos');
+  }
+  intentos.delete(req.ip);
+  const dur = 12 * 3600 * 1000;
+  res.cookie('sess', sign({ id: u.id, exp: Date.now() + dur }), { httpOnly: true, sameSite: 'lax', secure: req.secure, maxAge: dur });
+  res.json({ ok: true });
+}));
+app.post('/api/logout', (req, res) => { res.clearCookie('sess'); res.json({ ok: true }); });
+
+app.get('/', auth, (req, res) => res.sendFile(path.join(__dirname, 'views', 'app.html')));
+app.use('/api', auth);
+app.get('/api/yo', (req, res) => res.json(req.user));
+
+app.get('/api/usuarios', soloDueno, h(async (req, res) => res.json(await q('SELECT id, usuario, rol FROM usuarios ORDER BY id'))));
+app.post('/api/usuarios', soloDueno, h(async (req, res) => {
+  const u = String(req.body.usuario || '').trim(), c = String(req.body.clave || '');
+  if (!/^[\w.-]{3,30}$/.test(u)) throw err(400, 'Usuario: de 3 a 30 letras, números, punto o guion');
+  if (c.length < 6) throw err(400, 'La clave debe tener mínimo 6 caracteres');
+  try { await q('INSERT INTO usuarios (usuario, clave_hash, rol) VALUES ($1,$2,$3)', [u, hashPw(c), req.body.rol === 'dueno' ? 'dueno' : 'cajero']); }
+  catch (e) { if (e.code === '23505') throw err(409, 'Ese usuario ya existe'); throw e; }
+  res.json({ ok: true });
+}));
+app.put('/api/usuarios/:id', soloDueno, h(async (req, res) => {
+  const c = String(req.body.clave || '');
+  if (c.length < 6) throw err(400, 'La clave debe tener mínimo 6 caracteres');
+  await q('UPDATE usuarios SET clave_hash=$2 WHERE id=$1', [req.params.id, hashPw(c)]);
+  res.json({ ok: true });
+}));
+app.delete('/api/usuarios/:id', soloDueno, h(async (req, res) => {
+  if (+req.params.id === req.user.id) throw err(400, 'No puedes borrar tu propio usuario');
+  await q('DELETE FROM usuarios WHERE id=$1', [req.params.id]);
+  res.json({ ok: true });
+}));
+
 
 app.get('/api/estado', h(async (req, res) => {
   const [aj] = await q('SELECT tarifa_hora FROM ajustes WHERE id=1');
@@ -115,8 +196,8 @@ app.post('/api/mesas/:id/cobrar', h(async (req, res) => {
     const ms = Date.now() - new Date(m.inicio).getTime();
     const vt = Math.round(ms / 3600000 * tarifa_hora / 100) * 100;
     const vb = items.reduce((a, i) => a + i.p * i.q, 0);
-    const v = (await c.query(`INSERT INTO ventas (mesa, minutos, valor_tiempo, valor_bar, total, detalle)
-      VALUES ($1,$2,$3,$4,$5,$6) RETURNING *`, [req.params.id, Math.round(ms / 60000), vt, vb, vt + vb, JSON.stringify(items)])).rows[0];
+    const v = (await c.query(`INSERT INTO ventas (mesa, minutos, valor_tiempo, valor_bar, total, detalle, usuario)
+      VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING *`, [req.params.id, Math.round(ms / 60000), vt, vb, vt + vb, JSON.stringify(items), req.user.usuario])).rows[0];
     await c.query('DELETE FROM consumos WHERE mesa_id=$1', [req.params.id]);
     await c.query('UPDATE mesas SET inicio=NULL, split=NULL WHERE id=$1', [req.params.id]);
     return v;
@@ -134,23 +215,23 @@ app.post('/api/mesas/:id/anular', h(async (req, res) => {
   res.json({ ok: true });
 }));
 
-app.post('/api/productos', h(async (req, res) => {
+app.post('/api/productos', soloDueno, h(async (req, res) => {
   const n = String(req.body.n || '').trim();
   if (!n) throw err(400, 'Falta el nombre');
   await q('INSERT INTO productos (nombre, precio, stock) VALUES ($1,$2,$3)', [n, num(req.body.p) || 0, num(req.body.s) || 0]);
   res.json({ ok: true });
 }));
-app.put('/api/productos/:id', h(async (req, res) => {
+app.put('/api/productos/:id', soloDueno, h(async (req, res) => {
   await q('UPDATE productos SET nombre=COALESCE($2,nombre), precio=COALESCE($3,precio), stock=COALESCE($4,stock) WHERE id=$1',
     [req.params.id, req.body.n || null, num(req.body.p), num(req.body.s)]);
   res.json({ ok: true });
 }));
-app.delete('/api/productos/:id', h(async (req, res) => {
+app.delete('/api/productos/:id', soloDueno, h(async (req, res) => {
   await q('DELETE FROM productos WHERE id=$1', [req.params.id]);
   res.json({ ok: true });
 }));
 
-app.put('/api/ajustes', h(async (req, res) => {
+app.put('/api/ajustes', soloDueno, h(async (req, res) => {
   const rate = num(req.body.rate), n = Math.min(30, Math.max(1, num(req.body.mesas) || 1));
   await tx(async c => {
     if (rate !== null) await c.query('UPDATE ajustes SET tarifa_hora=$1 WHERE id=1', [rate]);
@@ -165,15 +246,15 @@ app.put('/api/ajustes', h(async (req, res) => {
   res.json({ ok: true });
 }));
 
-app.get('/api/ventas', h(async (req, res) => {
+app.get('/api/ventas', soloDueno, h(async (req, res) => {
   const [s] = await q(`SELECT
     COALESCE(SUM(total) FILTER (WHERE (fecha AT TIME ZONE $1)::date = (now() AT TIME ZONE $1)::date),0) AS hoy_total,
     COUNT(*) FILTER (WHERE (fecha AT TIME ZONE $1)::date = (now() AT TIME ZONE $1)::date) AS hoy_n,
     COALESCE(SUM(total),0) AS total FROM ventas`, [TZ]);
-  const ventas = await q('SELECT fecha, mesa, minutos, valor_tiempo, valor_bar, total FROM ventas ORDER BY fecha DESC LIMIT 200');
+  const ventas = await q('SELECT fecha, mesa, minutos, valor_tiempo, valor_bar, total, usuario FROM ventas ORDER BY fecha DESC LIMIT 200');
   res.json({ stats: { hoy_total: +s.hoy_total, hoy_n: +s.hoy_n, total: +s.total }, ventas });
 }));
-app.delete('/api/ventas', h(async (req, res) => {
+app.delete('/api/ventas', soloDueno, h(async (req, res) => {
   await q('DELETE FROM ventas');
   res.json({ ok: true });
 }));
