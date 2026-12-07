@@ -3,6 +3,7 @@ const { Pool } = require('pg');
 const path = require('path');
 const crypto = require('crypto');
 const finanzas = require('./finanzas');
+const inventario = require('./inventario');
 
 const TZ = process.env.TZ_NEGOCIO || 'America/Bogota';
 const pool = new Pool({ connectionString: process.env.DATABASE_URL, ssl: { rejectUnauthorized: false } });
@@ -39,6 +40,7 @@ async function init() {
     INSERT INTO ajustes (id) VALUES (1) ON CONFLICT DO NOTHING;
   `);
   await pool.query(finanzas.esquema);
+  await pool.query(inventario.esquema);
   if (!(await q('SELECT 1 FROM usuarios LIMIT 1')).length) {
     const pw = process.env.ADMIN_PASSWORD || process.env.APP_PASSWORD;
     if (!pw || pw.length < 6) throw new Error('Define ADMIN_PASSWORD (mínimo 6 caracteres) para crear el primer usuario');
@@ -51,6 +53,7 @@ async function init() {
   if (!(await q('SELECT 1 FROM productos LIMIT 1')).length)
     await q(`INSERT INTO productos (nombre,precio,stock) VALUES
       ('Cerveza',5000,24),('Gaseosa',3000,20),('Agua',2000,20),('Papas',3500,15)`);
+  await pool.query(inventario.saldosIniciales);
 }
 
 const app = express();
@@ -148,7 +151,8 @@ app.get('/api/estado', h(async (req, res) => {
         FILTER (WHERE c.id IS NOT NULL), '[]') AS items
     FROM mesas m LEFT JOIN consumos c ON c.mesa_id = m.id GROUP BY m.id ORDER BY m.id`))
     .map(m => ({ id: m.id, inicio: m.inicio == null ? null : Math.round(Number(m.inicio)), split: m.split, items: m.items }));
-  const productos = await q('SELECT id, nombre AS n, precio AS p, stock AS s FROM productos ORDER BY nombre');
+  const productos = await q('SELECT id, nombre AS n, precio AS p, stock AS s, minimo AS min, costo::float AS c FROM productos ORDER BY nombre');
+  if (req.user.rol !== 'dueno') productos.forEach(p => delete p.c); // el cajero no ve costos
   res.json({ rate: aj.tarifa_hora, mesas, productos, now: Date.now() });
 }));
 
@@ -161,11 +165,11 @@ app.post('/api/mesas/:id/agregar', h(async (req, res) => {
   await tx(async c => {
     const mesa = await c.query('SELECT inicio FROM mesas WHERE id=$1 FOR UPDATE', [req.params.id]);
     if (!mesa.rows[0] || !mesa.rows[0].inicio) throw err(409, 'La mesa no está ocupada');
-    const p = await c.query('UPDATE productos SET stock = stock - 1 WHERE id=$1 AND stock > 0 RETURNING nombre, precio', [req.body.producto_id]);
-    if (!p.rows[0]) throw err(409, 'Sin stock');
+    const p = await inventario.mover(c, { id: parseInt(req.body.producto_id, 10) || 0, delta: -1, motivo: `Venta mesa ${req.params.id}`, usuario: req.user.usuario });
+    if (!p) throw err(409, 'Sin stock');
     await c.query(`INSERT INTO consumos (mesa_id, producto_id, nombre, precio) VALUES ($1,$2,$3,$4)
       ON CONFLICT (mesa_id, producto_id) DO UPDATE SET cantidad = consumos.cantidad + 1`,
-      [req.params.id, req.body.producto_id, p.rows[0].nombre, p.rows[0].precio]);
+      [req.params.id, req.body.producto_id, p.nombre, p.precio]);
   });
   res.json({ ok: true });
 }));
@@ -176,7 +180,7 @@ app.post('/api/mesas/:id/quitar', h(async (req, res) => {
       [req.params.id, req.body.producto_id]);
     if (!r.rows[0]) return;
     if (r.rows[0].cantidad <= 0) await c.query('DELETE FROM consumos WHERE id=$1', [r.rows[0].id]);
-    await c.query('UPDATE productos SET stock = stock + 1 WHERE id=$1', [req.body.producto_id]);
+    await inventario.mover(c, { id: parseInt(req.body.producto_id, 10) || 0, delta: 1, motivo: `Devolución mesa ${req.params.id}`, usuario: req.user.usuario });
   });
   res.json({ ok: true });
 }));
@@ -209,8 +213,9 @@ app.post('/api/mesas/:id/cobrar', h(async (req, res) => {
 
 app.post('/api/mesas/:id/anular', h(async (req, res) => {
   await tx(async c => {
-    await c.query(`UPDATE productos p SET stock = p.stock + c.cantidad FROM consumos c
-      WHERE c.producto_id = p.id AND c.mesa_id = $1`, [req.params.id]);
+    const items = (await c.query('SELECT producto_id, cantidad FROM consumos WHERE mesa_id=$1 ORDER BY producto_id FOR UPDATE', [req.params.id])).rows;
+    for (const i of items)
+      await inventario.mover(c, { id: i.producto_id, delta: i.cantidad, motivo: `Anulación mesa ${req.params.id}`, usuario: req.user.usuario });
     await c.query('DELETE FROM consumos WHERE mesa_id=$1', [req.params.id]);
     await c.query('UPDATE mesas SET inicio=NULL, split=NULL WHERE id=$1', [req.params.id]);
   });
@@ -220,12 +225,18 @@ app.post('/api/mesas/:id/anular', h(async (req, res) => {
 app.post('/api/productos', soloDueno, h(async (req, res) => {
   const n = String(req.body.n || '').trim();
   if (!n) throw err(400, 'Falta el nombre');
-  await q('INSERT INTO productos (nombre, precio, stock) VALUES ($1,$2,$3)', [n, num(req.body.p) || 0, num(req.body.s) || 0]);
+  await tx(async c => {
+    const costo = num(req.body.c) || 0, stock = num(req.body.s) || 0;
+    const { id } = (await c.query('INSERT INTO productos (nombre, precio, costo, minimo) VALUES ($1,$2,$3,$4) RETURNING id',
+      [n, num(req.body.p) || 0, costo, num(req.body.min) ?? 5])).rows[0];
+    await inventario.mover(c, { id, delta: stock, motivo: 'Saldo inicial', usuario: req.user.usuario });
+  });
   res.json({ ok: true });
 }));
 app.put('/api/productos/:id', soloDueno, h(async (req, res) => {
-  await q('UPDATE productos SET nombre=COALESCE($2,nombre), precio=COALESCE($3,precio), stock=COALESCE($4,stock) WHERE id=$1',
-    [req.params.id, req.body.n || null, num(req.body.p), num(req.body.s)]);
+  // Las existencias solo cambian con entradas y salidas, para que queden en el kardex
+  await q('UPDATE productos SET nombre=COALESCE($2,nombre), precio=COALESCE($3,precio), minimo=COALESCE($4,minimo) WHERE id=$1',
+    [req.params.id, req.body.n || null, num(req.body.p), num(req.body.min)]);
   res.json({ ok: true });
 }));
 app.delete('/api/productos/:id', soloDueno, h(async (req, res) => {
@@ -262,6 +273,8 @@ app.delete('/api/ventas', soloDueno, h(async (req, res) => {
 }));
 
 app.use('/api/finanzas', soloDueno, finanzas.rutas({ q, h, err, TZ }));
+
+app.use('/api/inventario', soloDueno, inventario.rutas({ q, h, err, tx, TZ, metodoValido: finanzas.metodoValido }));
 
 app.use((e, req, res, next) => {
   if (e.type === 'entity.too.large') return res.status(413).json({ error: 'El archivo supera 2 MB' });

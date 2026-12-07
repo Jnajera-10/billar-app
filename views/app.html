@@ -56,6 +56,7 @@ label{display:block;font-size:13px;color:var(--muted)}
 .par{display:flex;align-items:flex-end;justify-content:center;gap:3px;height:140px;border-bottom:1px solid var(--line)}.par i{width:40%;max-width:28px;border-radius:3px 3px 0 0}
 .pista i{display:block;height:8px;border-radius:4px}
 .archivo{display:inline;cursor:pointer;text-decoration:underline;color:var(--text)}a{color:var(--accent)}
+.alerta{border-color:var(--danger)}
 </style>
 </head>
 <body>
@@ -66,6 +67,7 @@ label{display:block;font-size:13px;color:var(--muted)}
 <div id="toast"></div>
 <script src="/finanzas.js"></script>
 <script src="/movimientos.js"></script>
+<script src="/inventario.js"></script>
 <script>
 const money=n=>new Intl.NumberFormat('es-CO',{style:'currency',currency:'COP',maximumFractionDigits:0}).format(n||0);
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
@@ -73,7 +75,7 @@ const $=id=>document.getElementById(id);
 const api=async(m,u,b)=>{const r=await fetch('/api'+u,{method:m,headers:{'Content-Type':'application/json'},body:b?JSON.stringify(b):undefined});
   const d=await r.json().catch(()=>({}));if(r.status===401){location.href='/login.html';throw new Error('Sesión vencida')}if(!r.ok)throw new Error(d.error||'Error del servidor');return d};
 let S=null,V=null,U=null,ME=null,view='mesas',open=null,armed=null,off=0,metodo='Efectivo';
-const allTabs=[['mesas','Mesas'],['finanzas','Finanzas'],['movs','Ingresos y gastos'],['bar','Bar'],['ventas','Ventas'],['ajustes','Ajustes'],['usuarios','Usuarios']];
+const allTabs=[['mesas','Mesas'],['finanzas','Finanzas'],['movs','Ingresos y gastos'],['inv','Inventario'],['ventas','Ventas'],['ajustes','Ajustes'],['usuarios','Usuarios']];
 const tabsFor=()=>ME&&ME.rol==='dueno'?allTabs:[allTabs[0]];
 const now=()=>Date.now()+off;
 const timeCost=t=>t.inicio?Math.round((now()-t.inicio)/3600000*S.rate/100)*100:0;
@@ -88,7 +90,7 @@ async function load(){S=await api('GET','/estado');off=S.now-Date.now()}
 
 function render(){
  if(!S)return;
- $('nav').innerHTML=tabsFor().map(([k,l])=>`<button data-a="tab" data-k="${k}" class="${view===k?'on':''}">${l}</button>`).join('');
+ $('nav').innerHTML=tabsFor().map(([k,l])=>`<button data-a="tab" data-k="${k}" class="${view===k?'on':''}">${l}${k==='inv'&&Inv.bajos().length?` (${Inv.bajos().length} bajos)`:''}</button>`).join('');
  const m=$('main');
  if(view==='mesas')m.innerHTML=`<div class="grid">${S.mesas.map(t=>`<div class="card ${t.inicio?'busy':''}" data-a="open" data-id="${t.id}" data-card="${t.id}">
   <h3>Mesa ${t.id}<span class="tag">${t.inicio?'Ocupada':'Libre'}</span></h3>
@@ -96,13 +98,7 @@ function render(){
   <div class="muted ct">${t.inicio?'Total: '+money(timeCost(t)+prodTotal(t)):'Toca para iniciar'}</div></div>`).join('')}</div>`;
  if(view==='finanzas')m.innerHTML=Fin.html();
  if(view==='movs')m.innerHTML=Mov.html();
- if(view==='bar')m.innerHTML=`<div class="panel"><b>Nuevo producto</b><div class="row" style="margin-top:8px">
-  <input id="pn" placeholder="Nombre"><input id="pp" type="number" min="0" placeholder="Precio"><input id="ps" type="number" min="0" placeholder="Stock">
-  <button class="pri" data-a="addp">Agregar</button></div></div>
-  <div class="panel scroll"><table><tr><th>Producto</th><th>Precio</th><th>Stock</th><th></th></tr>
-  ${S.productos.map(p=>`<tr><td>${esc(p.n)}</td><td><input type="number" min="0" value="${p.p}" data-a="ep" data-id="${p.id}" style="width:100px"></td>
-  <td><input type="number" min="0" value="${p.s}" data-a="es" data-id="${p.id}" style="width:80px"></td>
-  <td><button class="dng" data-a="delp" data-id="${p.id}">${armed==='p'+p.id?'¿Seguro?':'Quitar'}</button></td></tr>`).join('')||'<tr><td class="muted">Sin productos</td></tr>'}</table></div>`;
+ if(view==='inv')m.innerHTML=Inv.html();
  if(view==='ventas'){
   if(!V){m.innerHTML='<p class="muted">Cargando…</p>'}else{
   m.innerHTML=`<div class="stats"><div class="panel"><div class="muted">Ventas de hoy</div><div class="big">${money(V.stats.hoy_total)}</div></div>
@@ -130,7 +126,7 @@ function renderSheet(){
  if(!t.inicio){sh.innerHTML=`<h2 style="margin-top:0">Mesa ${t.id}</h2><p class="muted">Tarifa: ${money(S.rate)} por hora.</p>
   <div class="row"><button class="pri" data-a="start">▶ Iniciar tiempo</button><button data-a="close">Cerrar</button></div>`;return}
  sh.innerHTML=`<h2 style="margin-top:0">Mesa ${t.id}</h2><div class="big" data-live="clock">${clock(now()-t.inicio)}</div>
- <b>Agregar producto</b><div class="pg">${S.productos.map(p=>`<button data-a="add" data-id="${p.id}" ${p.s<1?'disabled':''}>${esc(p.n)}<small>${money(p.p)} · ${p.s} disp.</small></button>`).join('')||'<span class="muted">Crea productos en la pestaña Bar</span>'}</div>
+ <b>Agregar producto</b><div class="pg">${S.productos.map(p=>`<button data-a="add" data-id="${p.id}" ${p.s<1?'disabled':''}>${esc(p.n)}<small>${money(p.p)} · ${p.s} disp.</small></button>`).join('')||'<span class="muted">Crea productos en la pestaña Inventario</span>'}</div>
  ${t.items.map(i=>`<div class="tot"><span>${i.q} × ${esc(i.n)}</span><span>${money(i.p*i.q)} <button data-a="rm" data-id="${i.id}" style="padding:2px 9px">−</button></span></div>`).join('')}
  <div class="tot"><span>Tiempo de mesa</span><span data-live="tc">${money(tc)}</span></div>
  <div class="tot"><span>Productos</span><span>${money(pc)}</span></div>
@@ -153,7 +149,7 @@ document.addEventListener('click',async e=>{
  if(e.target.tagName==='INPUT')return;
  const a=b.dataset.a,id=+b.dataset.id,t=open?byId(open):null;
  try{
-  if(a==='tab'){view=b.dataset.k;armed=null;if(view==='ventas'){V=null;render();V=await api('GET','/ventas')}if(view==='finanzas')await Fin.abrir(render);if(view==='movs')await Mov.abrir(render);if(view==='usuarios'){U=null;render();U=await api('GET','/usuarios')}}
+  if(a==='tab'){view=b.dataset.k;armed=null;if(view==='ventas'){V=null;render();V=await api('GET','/ventas')}if(view==='finanzas')await Fin.abrir(render);if(view==='movs')await Mov.abrir(render);if(view==='inv')await Inv.abrir(render);if(view==='usuarios'){U=null;render();U=await api('GET','/usuarios')}}
   else if(a==='open'){open=id;armed=null}
   else if(a==='close')closeSheet();
   else if(a==='start')await api('POST',`/mesas/${t.id}/iniciar`);
@@ -164,8 +160,6 @@ document.addEventListener('click',async e=>{
   else if(a==='sj'){const s={...spl(t)};s.j=id;if(s.p>id)s.p=id;t.split=s;render();await api('PUT',`/mesas/${t.id}/split`,s)}
   else if(a==='sp'){const s={...spl(t),p:id};t.split=s;render();await api('PUT',`/mesas/${t.id}/split`,s)}
   else if(a==='sb'){const s={...spl(t),b:b.dataset.k};t.split=s;render();await api('PUT',`/mesas/${t.id}/split`,s)}
-  else if(a==='addp'){await api('POST','/productos',{n:$('pn').value,p:$('pp').value,s:$('ps').value})}
-  else if(a==='delp'){if(armed!=='p'+id)armed='p'+id;else{await api('DELETE','/productos/'+id);armed=null}}
   else if(a==='clr'){if(armed!=='clr')armed='clr';else{await api('DELETE','/ventas');armed=null;V=await api('GET','/ventas')}}
   else if(a==='addu'){await api('POST','/usuarios',{usuario:$('un').value,clave:$('up').value,rol:$('ur').value});U=await api('GET','/usuarios')}
   else if(a==='pwu'){await api('PUT','/usuarios/'+id,{clave:$('pw'+id).value});toast('Clave cambiada',true)}
@@ -175,11 +169,8 @@ document.addEventListener('click',async e=>{
  }catch(err){toast(err.message);try{await load()}catch(_){}}
  render();
 });
-document.addEventListener('change',async e=>{
- if(e.target.id==='metodo'){metodo=e.target.value;return}
- const a=e.target.dataset.a,id=e.target.dataset.id;
- if(a!=='ep'&&a!=='es')return;
- try{await api('PUT','/productos/'+id,a==='ep'?{p:e.target.value}:{s:e.target.value});await load()}catch(err){toast(err.message)}
+document.addEventListener('change',e=>{
+ if(e.target.id==='metodo')metodo=e.target.value;
 });
 $('theme').onclick=()=>{const r=document.documentElement,d=r.dataset.theme==='dark'||(!r.dataset.theme&&matchMedia('(prefers-color-scheme:dark)').matches);r.dataset.theme=d?'light':'dark'};
 function live(t){const tc=timeCost(t),pc=prodTotal(t),s=spl(t),base=s.b==='t'?tc:tc+pc;
@@ -191,7 +182,7 @@ function tick(){
   c.querySelector('.ck').textContent=clock(now()-t.inicio);c.querySelector('.ct').textContent='Total: '+money(timeCost(t)+prodTotal(t))});
 }
 setInterval(tick,1000);
-setInterval(async()=>{if(view==='finanzas'||view==='movs'||(document.activeElement&&document.activeElement.tagName==='INPUT'))return;try{const p=JSON.stringify({...S,now:0});await load();if(JSON.stringify({...S,now:0})!==p)render()}catch(_){}},10000);
+setInterval(async()=>{if(view==='finanzas'||view==='movs'||view==='inv'||(document.activeElement&&document.activeElement.tagName==='INPUT'))return;try{const p=JSON.stringify({...S,now:0});await load();if(JSON.stringify({...S,now:0})!==p)render()}catch(_){}},10000);
 $('out').onclick=async()=>{try{await api('POST','/logout')}catch(_){}location.href='/login.html'};
 (async()=>{try{ME=await api('GET','/yo');$('me').textContent=ME.usuario;await load();render()}catch(e){$('main').innerHTML='<p class="muted">No se pudo conectar: '+esc(e.message)+'</p>'}})();
 </script>
