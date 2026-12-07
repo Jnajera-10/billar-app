@@ -5,6 +5,7 @@ const crypto = require('crypto');
 const finanzas = require('./finanzas');
 const inventario = require('./inventario');
 const cuentas = require('./cuentas');
+const contabilidad = require('./contabilidad');
 
 const TZ = process.env.TZ_NEGOCIO || 'America/Bogota';
 const pool = new Pool({ connectionString: process.env.DATABASE_URL, ssl: { rejectUnauthorized: false } });
@@ -43,6 +44,7 @@ async function init() {
   await pool.query(finanzas.esquema);
   await pool.query(inventario.esquema);
   await pool.query(cuentas.esquema);
+  await pool.query(contabilidad.esquema);
   if (!(await q('SELECT 1 FROM usuarios LIMIT 1')).length) {
     const pw = process.env.ADMIN_PASSWORD || process.env.APP_PASSWORD;
     if (!pw || pw.length < 6) throw new Error('Define ADMIN_PASSWORD (mínimo 6 caracteres) para crear el primer usuario');
@@ -289,6 +291,8 @@ app.use('/api/finanzas', soloDueno, finanzas.rutas({ q, h, err, TZ }));
 app.use('/api/inventario', soloDueno, inventario.rutas({ q, h, err, tx, TZ, metodoValido: finanzas.metodoValido }));
 
 app.use('/api/cuentas', soloDueno, cuentas.rutas({ q, h, err, tx, TZ, metodoValido: finanzas.metodoValido }));
+
+app.use('/api/contabilidad', soloDueno, contabilidad.rutas({ q, h, err, tx, TZ }));
 
 app.use((e, req, res, next) => {
   if (e.type === 'entity.too.large') return res.status(413).json({ error: 'El archivo supera 2 MB' });

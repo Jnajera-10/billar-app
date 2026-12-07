@@ -70,6 +70,7 @@ label{display:block;font-size:13px;color:var(--muted)}
 <script src="/movimientos.js"></script>
 <script src="/inventario.js"></script>
 <script src="/cuentas.js"></script>
+<script src="/contabilidad.js"></script>
 <script>
 const money=n=>new Intl.NumberFormat('es-CO',{style:'currency',currency:'COP',maximumFractionDigits:0}).format(n||0);
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
@@ -77,7 +78,7 @@ const $=id=>document.getElementById(id);
 const api=async(m,u,b)=>{const r=await fetch('/api'+u,{method:m,headers:{'Content-Type':'application/json'},body:b?JSON.stringify(b):undefined});
   const d=await r.json().catch(()=>({}));if(r.status===401){location.href='/login.html';throw new Error('Sesión vencida')}if(!r.ok)throw new Error(d.error||'Error del servidor');return d};
 let S=null,V=null,U=null,ME=null,view='mesas',open=null,armed=null,off=0,metodo='Efectivo',cliente='',venceF='';
-const allTabs=[['mesas','Mesas'],['finanzas','Finanzas'],['movs','Ingresos y gastos'],['inv','Inventario'],['cta','Cuentas'],['ventas','Ventas'],['ajustes','Ajustes'],['usuarios','Usuarios']];
+const allTabs=[['mesas','Mesas'],['finanzas','Finanzas'],['movs','Ingresos y gastos'],['inv','Inventario'],['cta','Cuentas'],['con','Contabilidad'],['ventas','Ventas'],['ajustes','Ajustes'],['usuarios','Usuarios']];
 const tabsFor=()=>ME&&ME.rol==='dueno'?allTabs:[allTabs[0]];
 const now=()=>Date.now()+off;
 const timeCost=t=>t.inicio?Math.round((now()-t.inicio)/3600000*S.rate/100)*100:0;
@@ -102,6 +103,7 @@ function render(){
  if(view==='movs')m.innerHTML=Mov.html();
  if(view==='inv')m.innerHTML=Inv.html();
  if(view==='cta')m.innerHTML=Cta.html();
+ if(view==='con')m.innerHTML=Con.html();
  if(view==='ventas'){
   if(!V){m.innerHTML='<p class="muted">Cargando…</p>'}else{
   m.innerHTML=`<div class="stats"><div class="panel"><div class="muted">Ventas de hoy</div><div class="big">${money(V.stats.hoy_total)}</div></div>
@@ -153,7 +155,7 @@ document.addEventListener('click',async e=>{
  if(e.target.tagName==='INPUT')return;
  const a=b.dataset.a,id=+b.dataset.id,t=open?byId(open):null;
  try{
-  if(a==='tab'){view=b.dataset.k;armed=null;if(view==='ventas'){V=null;render();V=await api('GET','/ventas')}if(view==='finanzas')await Fin.abrir(render);if(view==='movs')await Mov.abrir(render);if(view==='inv')await Inv.abrir(render);if(view==='cta')await Cta.abrir(render);if(view==='usuarios'){U=null;render();U=await api('GET','/usuarios')}}
+  if(a==='tab'){view=b.dataset.k;armed=null;if(view==='ventas'){V=null;render();V=await api('GET','/ventas')}if(view==='finanzas')await Fin.abrir(render);if(view==='movs')await Mov.abrir(render);if(view==='inv')await Inv.abrir(render);if(view==='cta')await Cta.abrir(render);if(view==='con')await Con.abrir(render);if(view==='usuarios'){U=null;render();U=await api('GET','/usuarios')}}
   else if(a==='open'){open=id;armed=null}
   else if(a==='close')closeSheet();
   else if(a==='start')await api('POST',`/mesas/${t.id}/iniciar`);
@@ -190,7 +192,7 @@ function tick(){
   c.querySelector('.ck').textContent=clock(now()-t.inicio);c.querySelector('.ct').textContent='Total: '+money(timeCost(t)+prodTotal(t))});
 }
 setInterval(tick,1000);
-setInterval(async()=>{if(view==='finanzas'||view==='movs'||view==='inv'||view==='cta'||(document.activeElement&&document.activeElement.tagName==='INPUT'))return;try{const p=JSON.stringify({...S,now:0});await load();if(JSON.stringify({...S,now:0})!==p)render()}catch(_){}},10000);
+setInterval(async()=>{if(view==='finanzas'||view==='movs'||view==='inv'||view==='cta'||view==='con'||(document.activeElement&&document.activeElement.tagName==='INPUT'))return;try{const p=JSON.stringify({...S,now:0});await load();if(JSON.stringify({...S,now:0})!==p)render()}catch(_){}},10000);
 $('out').onclick=async()=>{try{await api('POST','/logout')}catch(_){}location.href='/login.html'};
 (async()=>{try{ME=await api('GET','/yo');$('me').textContent=ME.usuario;await load();render()}catch(e){$('main').innerHTML='<p class="muted">No se pudo conectar: '+esc(e.message)+'</p>'}})();
 </script>

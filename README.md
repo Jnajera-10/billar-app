@@ -40,6 +40,9 @@ Productos, entradas y salidas, costo promedio ponderado, alertas de stock bajo y
 ## Cuentas por cobrar y pagar
 Deudas de clientes y con proveedores, abonos parciales, vencimientos (alerta 7 días antes) y fiado al cobrar una mesa.
 
+## Contabilidad
+PUC básico (puedes agregar cuentas), asientos automáticos y manuales, libro diario, libro mayor, balance de prueba, estado de resultados y balance general. Es una herramienta de apoyo: revísala con un contador.
+
 Roles: el **dueño** ve todo; el **cajero** solo opera las mesas.
 
 Nota: en el plan gratuito de Render el servicio se duerme tras unos minutos sin uso y tarda en despertar; los datos no se pierden porque viven en Neon.
