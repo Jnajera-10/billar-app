@@ -43,6 +43,9 @@ Deudas de clientes y con proveedores, abonos parciales, vencimientos (alerta 7 d
 ## Contabilidad
 PUC básico (puedes agregar cuentas), asientos automáticos y manuales, libro diario, libro mayor, balance de prueba, estado de resultados y balance general. Es una herramienta de apoyo: revísala con un contador.
 
+## Instalar en el celular
+Android (Chrome): botón **Instalar app**, o menú ⋮ > Instalar app / Añadir a pantalla de inicio. iPhone (Safari): Compartir > **Añadir a pantalla de inicio**. Requiere HTTPS (Render ya lo da) e internet para usarla.
+
 Roles: el **dueño** ve todo; el **cajero** solo opera las mesas.
 
 Nota: en el plan gratuito de Render el servicio se duerme tras unos minutos sin uso y tarda en despertar; los datos no se pierden porque viven en Neon.

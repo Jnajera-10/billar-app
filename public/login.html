@@ -18,15 +18,25 @@ button{width:100%;padding:12px;font:inherit;font-weight:600;color:var(--accent-t
 button:disabled{opacity:.6}
 #err{color:var(--danger);min-height:20px;margin:0 0 10px}
 </style>
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icons/favicon.png">
+<link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+<meta name="theme-color" content="#0b7a4b">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Billar">
 </head>
 <body>
 <form id="f">
-  <h1>🎱 Billar</h1>
+  <img src="/icons/icon-192.png" alt="" width="96" height="96" style="display:block;margin:0 auto 8px;border-radius:50%">
+  <h1>Billar</h1>
   <p>Inicia sesión para continuar</p>
   <label>Usuario<input id="u" autocomplete="username" autocapitalize="none" required autofocus></label>
   <label>Contraseña<input id="c" type="password" autocomplete="current-password" required></label>
   <div id="err" role="alert"></div>
   <button id="b">Entrar</button>
+  <button type="button" id="instalar" hidden style="margin-top:10px">Instalar app</button>
+  <p id="ayuda-ios" hidden>En iPhone: abre esta página en Safari, toca el botón Compartir y elige “Añadir a pantalla de inicio”.</p>
 </form>
 <script>
 document.getElementById('f').addEventListener('submit',async e=>{
@@ -42,5 +52,6 @@ document.getElementById('f').addEventListener('submit',async e=>{
   }catch(x){err.textContent=x.message;b.disabled=false}
 });
 </script>
+<script src="/pwa.js"></script>
 </body>
 </html>

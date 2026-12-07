@@ -10,7 +10,7 @@
 :root[data-theme="dark"]{--bg:#0f1512;--surface:#18211c;--text:#e8efeb;--muted:#9aaba2;--line:#2a372f;--accent:#34c37f;--accent-t:#06180f;--busy:#fb923c;--danger:#f87171;color-scheme:dark}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--text);font:15px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
-header{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:14px 16px 6px;max-width:1000px;margin:auto}
+header{flex-wrap:wrap;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:14px 16px 6px;max-width:1000px;margin:auto}
 h1{font-size:20px;margin:0}
 nav{display:flex;gap:6px;padding:6px 16px;max-width:1000px;margin:auto;overflow-x:auto}
 nav button{flex:1;white-space:nowrap}
@@ -59,13 +59,22 @@ label{display:block;font-size:13px;color:var(--muted)}
 .alerta{border-color:var(--danger)}
 .aviso{color:var(--busy)}summary{cursor:pointer;margin-top:8px}
 </style>
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icons/favicon.png">
+<link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+<meta name="theme-color" content="#0b7a4b">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Billar">
 </head>
 <body>
-<header><h1>🎱 Gestión de Billar</h1><div style="display:flex;gap:8px;align-items:center"><span id="me" class="muted"></span><button id="theme" aria-label="Cambiar tema">◐</button><button id="out">Salir</button></div></header>
+<header><h1><img src="/icons/icon-192.png" alt="" width="28" height="28" style="vertical-align:-6px;border-radius:50%"> Gestión de Billar</h1><div style="display:flex;gap:8px;align-items:center"><span id="me" class="muted"></span><button id="theme" aria-label="Cambiar tema">◐</button><button id="instalar" hidden>Instalar app</button><button id="out">Salir</button></div></header>
+<p style="max-width:1000px;margin:auto;padding:0 16px" id="ayuda-ios" hidden>En iPhone: abre esta página en Safari, toca el botón Compartir y elige “Añadir a pantalla de inicio”.</p>
 <nav id="nav"></nav>
 <main id="main"><p class="muted">Cargando…</p></main>
 <div id="modal"><div class="sheet" id="sheet"></div></div>
 <div id="toast"></div>
+<script src="/pwa.js"></script>
 <script src="/finanzas.js"></script>
 <script src="/movimientos.js"></script>
 <script src="/inventario.js"></script>
